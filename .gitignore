@@ -35,3 +35,6 @@ replay_pid*
 *.iml
 uploads/
 storage/
+
+# Workspace Maven dependency cache
+.m2-cache/
