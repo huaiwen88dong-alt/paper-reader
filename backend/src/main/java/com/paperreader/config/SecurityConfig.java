@@ -22,6 +22,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
                         .anyRequest().authenticated())
+                .oauth2ResourceServer(o -> o.jwt(j -> {}).authenticationEntryPoint((req, res, ex) -> error(mapper, req, res, 401, 40101, "未登录或登录凭证无效")))
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) -> error(mapper, req, res, 401, 40101, "未登录或登录凭证无效"))
                         .accessDeniedHandler((req, res, ex) -> error(mapper, req, res, 403, 40301, "无该操作权限")))

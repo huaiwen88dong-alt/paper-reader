@@ -19,9 +19,19 @@ public class GlobalExceptionHandler {
         return response(ex.getStatus().value(), ex.getCode(), ex.getMessage(), request);
     }
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-            ConstraintViolationException.class, MethodArgumentTypeMismatchException.class})
+            ConstraintViolationException.class, MethodArgumentTypeMismatchException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.web.multipart.support.MissingServletRequestPartException.class})
     ResponseEntity<ApiResponse<Void>> invalid(Exception ex, HttpServletRequest request) {
         return response(400, 40001, "请求参数不合法", request);
+    }
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    ResponseEntity<ApiResponse<Void>> oversized(Exception ex, HttpServletRequest request) {
+        return response(413,41301,"文件超过上传限制",request);
+    }
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<ApiResponse<Void>> media(Exception ex, HttpServletRequest request) {
+        return response(415,41501,"请求类型不支持",request);
     }
     @ExceptionHandler(NoResourceFoundException.class)
     ResponseEntity<ApiResponse<Void>> missing(Exception ex, HttpServletRequest request) {
