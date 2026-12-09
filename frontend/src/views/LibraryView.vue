@@ -1,0 +1,307 @@
+<script setup>
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ArrowRight, Document, Upload } from '@element-plus/icons-vue'
+import { mockEnabled, session } from '../api/client'
+import { getPaper, listPapers } from '../api/papers'
+import { formatDate } from '../format'
+import { recentPaperIds } from '../readingHistory'
+import CollectionPage from '../components/CollectionPage.vue'
+import PaperForm from '../components/PaperForm.vue'
+import PaperThumbnail from '../components/PaperThumbnail.vue'
+
+const router = useRouter()
+const collectionPage = ref(null)
+const papersSection = ref(null)
+const query = ref('')
+const scope = ref('all')
+const page = ref(1)
+const pageSize = 10
+const total = ref(0)
+const papers = ref([])
+const recentPapers = ref([])
+const recentLoading = ref(true)
+const loading = ref(true)
+const error = ref('')
+const uploadOpen = ref(false)
+let timer
+let requestNumber = 0
+
+async function load() {
+  const currentRequest = ++requestNumber
+  loading.value = true
+  error.value = ''
+  try {
+    const result = await listPapers({ q: query.value, scope: scope.value, page: page.value, pageSize })
+    if (currentRequest !== requestNumber) return
+    papers.value = result.items
+    total.value = result.total
+  } catch (failure) {
+    if (currentRequest === requestNumber) error.value = failure.message
+  } finally {
+    if (currentRequest === requestNumber) loading.value = false
+  }
+}
+
+async function loadRecent() {
+  const activeSession = session.value
+  if (!activeSession) {
+    recentPapers.value = []
+    recentLoading.value = false
+    return
+  }
+
+  let ids = recentPaperIds()
+  if (import.meta.env.DEV && mockEnabled && activeSession.user.id === '1') {
+    const { demoRecentIds } = await import('../mock/paperCatalog')
+    ids = [...new Set([...ids, ...demoRecentIds])]
+  }
+  if (session.value !== activeSession) return
+  const results = await Promise.allSettled(ids.slice(0, 3).map(getPaper))
+  if (session.value !== activeSession) return
+  recentPapers.value = results
+    .filter((result) => result.status === 'fulfilled')
+    .map((result) => ({ ...result.value }))
+  recentLoading.value = false
+}
+
+function paperStatus(paper) {
+  if (paper.parseStatus === 'FAILED') return '解析失败'
+  if (paper.parseStatus === 'READY') {
+    if (paper.indexStatus === 'FAILED') return '索引失败'
+    if (paper.indexStatus === 'READY') return '可问答'
+  }
+  return '处理中'
+}
+
+function refreshFromFirstPage() {
+  clearTimeout(timer)
+  page.value = 1
+  load()
+}
+
+async function changePage(nextPage) {
+  if (page.value === nextPage) return
+  page.value = nextPage
+  await load()
+  await nextTick()
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  papersSection.value?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' })
+}
+
+watch(query, () => {
+  requestNumber += 1
+  clearTimeout(timer)
+  timer = setTimeout(refreshFromFirstPage, 250)
+})
+watch(scope, refreshFromFirstPage)
+
+function shortcut(event) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    collectionPage.value?.focusSearch()
+  }
+}
+
+onMounted(() => {
+  load()
+  loadRecent()
+  window.addEventListener('keydown', shortcut)
+})
+onBeforeUnmount(() => {
+  requestNumber += 1
+  clearTimeout(timer)
+  window.removeEventListener('keydown', shortcut)
+})
+</script>
+
+<template>
+  <CollectionPage ref="collectionPage" v-model:query="query" class="library" title="我的论文" search-label="搜索论文" @search="refreshFromFirstPage">
+    <template #action>
+      <button class="collection-action" type="button" @click="uploadOpen = true">
+        <Upload aria-hidden="true" /> 上传论文
+      </button>
+    </template>
+
+    <template #default>
+      <section class="recent" aria-labelledby="recent-heading">
+        <div class="section-heading">
+          <h2 id="recent-heading">最近阅读</h2>
+        </div>
+        <div v-if="recentLoading" class="recent-grid" role="status" aria-label="正在加载最近阅读">
+          <el-skeleton v-for="index in 3" :key="index" class="recent-skeleton" :rows="2" animated />
+        </div>
+        <p v-else-if="!recentPapers.length" class="recent-empty">打开一篇论文后，可以在这里继续阅读。</p>
+        <div v-else class="recent-grid">
+          <RouterLink
+            v-for="paper in recentPapers" :key="paper.id"
+            class="recent-card" :to="{ name: 'reader', params: { paperId: paper.id } }"
+            :aria-label="'阅读 ' + paper.title"
+          >
+            <div class="recent-cover">
+              <div class="cover">
+                <PaperThumbnail :paper-id="paper.id" @loaded="paper.pageCount = $event" />
+              </div>
+            </div>
+            <div class="recent-copy">
+              <h3 :title="paper.title">{{ paper.title }}</h3>
+              <span v-if="paper.pageCount" class="page-total">共 {{ paper.pageCount }} 页</span>
+            </div>
+            <span class="card-arrow" aria-hidden="true"><ArrowRight /></span>
+          </RouterLink>
+        </div>
+      </section>
+
+      <section ref="papersSection" class="library-papers" aria-labelledby="papers-heading">
+        <div class="section-heading papers-heading">
+          <h2 id="papers-heading">
+            全部论文 <small v-if="!error && !loading">{{ total }} 篇</small>
+          </h2>
+          <select v-model="scope" class="input scope" aria-label="论文范围">
+            <option value="all">全部可读</option>
+            <option value="owned">我上传的</option>
+          </select>
+        </div>
+        <div class="paper-list">
+          <el-skeleton v-if="loading" class="list-skeleton" :rows="5" animated />
+          <div v-else-if="error" class="empty">
+            <p class="error" role="alert">{{ error }}</p>
+            <button class="button" @click="load">重试</button>
+          </div>
+          <div v-else-if="!papers.length" class="empty">
+            <p>{{ query ? '没有匹配的论文。' : '论文库还没有论文。' }}</p>
+            <button v-if="query" class="button" @click="query = ''">清空搜索</button>
+            <button v-else class="button primary" @click="uploadOpen = true">上传论文</button>
+          </div>
+          <template v-else>
+            <table aria-labelledby="papers-heading">
+              <thead>
+                <tr>
+                  <th scope="col">标题</th>
+                  <th scope="col" class="byline">作者</th>
+                  <th scope="col" class="status-column">状态</th>
+                  <th scope="col" class="updated">更新时间</th>
+                  <th scope="col" class="actions">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="paper in papers" :key="paper.id">
+                  <td>
+                    <RouterLink class="paper-link" :to="{ name: 'paper', params: { paperId: paper.id } }" :title="paper.title">
+                      <span class="paper-icon"><Document /></span>
+                      <span class="paper-title">{{ paper.title }}</span>
+                    </RouterLink>
+                  </td>
+                  <td class="byline" :title="paper.authors">{{ paper.authors || '—' }}</td>
+                  <td class="status-column">
+                    <span class="paper-status">{{ paperStatus(paper) }}</span>
+                  </td>
+                  <td class="updated">
+                    <time :datetime="paper.updatedAt">{{ formatDate(paper.updatedAt) }}</time>
+                  </td>
+                  <td class="actions">
+                    <RouterLink class="read-link" :to="{ name: 'reader', params: { paperId: paper.id } }" :aria-label="'打开论文 ' + paper.title">
+                      阅读 <ArrowRight />
+                    </RouterLink>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+          <div v-if="total > pageSize && !error" class="pagination">
+            <el-pagination :current-page="page" :total="total" :page-size="pageSize" :disabled="loading" layout="prev, pager, next" @update:current-page="changePage" />
+          </div>
+        </div>
+      </section>
+
+      <PaperForm v-model:open="uploadOpen" @saved="router.push({ name: 'paper', params: { paperId: $event.id } })" />
+    </template>
+  </CollectionPage>
+</template>
+
+<style scoped>
+.library { --accent: #8b6848; --muted: #81776d; }
+.recent { margin-bottom: 29px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.section-heading h2 { display: flex; align-items: baseline; gap: 9px; margin: 0; font: 700 22px/1.3 var(--display); }
+.section-heading small { color: var(--muted); font: 400 12px/1.3 system-ui, sans-serif; }
+.recent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.recent-card { position: relative; display: grid; grid-template-rows: auto 1fr; min-width: 0; overflow: hidden; border-radius: 12px; border: 1px solid #e9dcc9; background: #f3e9da; transition: transform 170ms ease, background-color 170ms ease, box-shadow 170ms ease; }
+.recent-card:hover { transform: translateY(-2px); background: #f5ecdf; box-shadow: 0 5px 13px #4c341911; }
+.recent-cover { position: relative; display: grid; justify-items: center; align-items: end; height: clamp(135px, 14vw, 177px); padding-top: 12px; overflow: hidden; background: #faf3e9; }
+.recent-cover::after { content: ""; position: absolute; inset: auto 0 0; height: 28%; background: #eadac4; clip-path: polygon(0 0, 50% 72%, 100% 0, 100% 100%, 0 100%); opacity: .76; pointer-events: none; }
+.cover { height: 100%; max-height: 157px; width: clamp(72px, 8vw, 112px); }
+.recent-copy { min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-height: 98px; padding: 13px 15px 12px; }
+.recent-copy h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0; font: 700 clamp(16px, 1.5vw, 21px)/1.25 Georgia, var(--display); }
+.page-total { padding-right: 32px; color: #756756; font-size: 12px; }
+.card-arrow { display: grid; place-items: center; position: absolute; bottom: 12px; right: 13px; width: 27px; height: 27px; background: #fff8ee; color: #765435; border: 1px solid #e7d4be; border-radius: 50%; transition: background-color 170ms ease, border-color 170ms ease, color 170ms ease; }
+.recent-card:hover .card-arrow, .recent-card:focus-visible .card-arrow { background: var(--accent); border-color: var(--accent); color: #fff; }
+.recent-empty, .recent-skeleton { padding: 17px; min-height: 95px; margin: 0; border: 1px solid var(--line); border-radius: 11px; background: #fff; color: var(--muted); font-size: 13px; }
+.recent-skeleton { min-height: 233px; }
+
+.library-papers { scroll-margin-top: 16px; }
+.papers-heading { min-height: 37px; flex-wrap: wrap; }
+.scope { width: auto; padding: 6px 8px; background: #fff; color: #615649; font-size: 12px; border-color: var(--line); border-radius: 7px; transition: border-color 160ms ease; }
+.scope:hover { border-color: #cbbcaa; }
+.paper-list { border: 1px solid var(--line); border-radius: 11px; overflow: hidden; background: #fff; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+th, td { text-align: left; padding: 0 13px; border-bottom: 1px solid #efede9; }
+th:first-child, td:first-child { padding-left: 16px; }
+th { height: 38px; font-size: 12px; font-weight: 600; color: #776d62; background: #fafbf9; border-bottom-color: var(--line); }
+td { height: 54px; font-size: 13px; }
+tr:last-child td { border-bottom: 0; }
+tbody tr { transition: background-color 150ms ease; }
+tbody tr:hover, tbody tr:focus-within { background: #faf8f4; }
+.byline { width: 18%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-column { width: 96px; white-space: nowrap; }
+.paper-status { display: inline-block; padding: 3px 6px; border-radius: 4px; background: #f5f1eb; color: #795737; font-size: 12px; }
+.updated { width: 162px; white-space: nowrap; }
+td.byline, td.updated { color: var(--muted); font-variant-numeric: tabular-nums; }
+.actions { width: 82px; text-align: right; padding-right: 16px; }
+.paper-link { display: flex; align-items: center; gap: 10px; padding-block: 7px; width: fit-content; max-width: 100%; font-weight: 600; }
+.paper-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.paper-link:hover { color: #714e30; }
+.paper-icon { display: grid; place-items: center; width: 26px; height: 28px; background: #f5f1eb; color: var(--accent); border-radius: 5px; flex: none; font-size: 14px; }
+.read-link { display: inline-flex; align-items: center; gap: 3px; padding: 5px 1px; color: #795737; white-space: nowrap; font-size: 12px; }
+.read-link svg { transition: transform 160ms ease; }
+.read-link:hover svg, .read-link:focus-visible svg { transform: translateX(2px); }
+.pagination, .list-skeleton { padding: 15px; }
+.pagination { display: flex; justify-content: flex-end; border-top: 1px solid var(--line); }
+
+@media (max-width: 980px) {
+  .recent-copy h3 { font-size: 17px; }
+  .updated { width: 143px; }
+}
+@media (max-width: 760px) {
+  .recent-grid { gap: 9px; }
+  .recent-copy { padding-inline: 10px; }
+  .recent-copy h3 { font-size: 15px; }
+  .card-arrow { bottom: 9px; right: 9px; }
+  th.updated, td.updated { display: none; }
+  .status-column { width: 88px; }
+}
+@media (max-width: 600px) {
+  .section-heading h2 { font-size: 19px; }
+  .recent-grid { grid-template-columns: 1fr; }
+  .recent-card {
+    grid-template-columns: 64px minmax(0, 1fr) 24px;
+    grid-template-rows: 1fr;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 8px;
+  }
+  .recent-cover { height: 76px; place-items: center; padding: 0; border-radius: 7px; }
+  .recent-cover::after { height: 22%; clip-path: polygon(0 0, 50% 45%, 100% 0, 100% 100%, 0 100%); }
+  .cover { width: 40px; height: 57px; }
+  .recent-copy { justify-content: center; gap: 5px; min-height: 0; padding: 0; }
+  .recent-copy h3 { font-size: clamp(15px, 3.9vw, 17px); }
+  .page-total { padding-right: 0; }
+  .card-arrow { position: static; width: 24px; height: 24px; }
+  .recent-skeleton { min-height: 94px; padding: 12px; }
+  th, td { padding-inline: 7px; }
+  th:first-child, td:first-child { padding-left: 9px; }
+  .byline { display: none; }
+  .paper-icon { display: none; }
+  .actions { width: 56px; padding-right: 8px; }
+}
+</style>
