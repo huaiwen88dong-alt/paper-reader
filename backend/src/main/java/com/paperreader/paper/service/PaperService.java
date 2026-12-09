@@ -63,6 +63,56 @@ public class PaperService {
             if (!saved) cleanup(destination);
         }
     }
+    public com.paperreader.common.page.PageResult<PaperResponse> list(String userId,String q,String scope,int page,int pageSize) {
+        auth.currentUser(userId);
+        if (page<1 || pageSize<1 || pageSize>100 || !("all".equals(scope)||"owned".equals(scope)))
+            throw error(400,40001,"分页或查询范围不合法");
+        String search=q == null || q.isBlank() ? null : "%"+q.trim()+"%";
+        long uid=Long.parseLong(userId);
+        var items=papers.listAccessible(uid,scope,search,((long)page-1)*pageSize,pageSize)
+                .stream().map(PaperResponse::from).toList();
+        return new com.paperreader.common.page.PageResult<>(items,page,pageSize,papers.countAccessible(uid,scope,search));
+    }
+    public PaperResponse detail(String userId,String paperId) {
+        return PaperResponse.from(accessible(userId,paperId));
+    }
+    public com.paperreader.paper.dto.response.PaperStatusResponse status(String userId,String paperId) {
+        return com.paperreader.paper.dto.response.PaperStatusResponse.from(accessible(userId,paperId));
+    }
+    public PaperResponse update(String userId,String paperId,com.paperreader.paper.dto.request.UpdatePaperRequest body) {
+        Paper paper=accessible(userId,paperId);
+        long uid=Long.parseLong(userId);
+        if (!paper.ownerId().equals(uid)) throw error(403,40301,"仅上传者可修改论文信息");
+        // 同时在服务层约束，避免内部调用绕过 Controller 校验。
+        if (body == null || (body.title()!=null && (body.title().isBlank() || body.title().length()>300))
+                || tooLong(body.authors(),500) || tooLong(body.abstractText(),10000) || tooLong(body.keywords(),500))
+            throw error(400,40001,"论文信息不合法");
+        if (body.title()==null && body.authors()==null && body.abstractText()==null && body.keywords()==null)
+            return PaperResponse.from(paper);
+        papers.updateMetadata(paper.id(),uid,body,LocalDateTime.now(ZoneOffset.UTC));
+        return detail(userId,paperId);
+    }
+    public record PdfFile(org.springframework.core.io.Resource resource,String filename,long size) {}
+    public PdfFile file(String userId,String paperId) {
+        Paper paper=accessible(userId,paperId);
+        try {
+            Path candidate=root.resolve(paper.storageKey()).normalize();
+            if (!candidate.startsWith(root) || candidate.equals(root)) throw error(404,40401,"文件不存在");
+            Path realRoot=root.toRealPath(), real=candidate.toRealPath();
+            if (!real.startsWith(realRoot) || !Files.isRegularFile(real) || !Files.isReadable(real))
+                throw error(404,40401,"文件不存在");
+            return new PdfFile(new org.springframework.core.io.FileSystemResource(real),paper.originalFilename(),Files.size(real));
+        } catch (IOException | InvalidPathException ex) { throw error(404,40401,"文件不存在"); }
+    }
+    private Paper accessible(String userId,String paperId) {
+        auth.currentUser(userId);
+        long id;
+        try { id=Long.parseLong(paperId); if (id<=0) throw new NumberFormatException(); }
+        catch (NumberFormatException ex) { throw error(400,40001,"论文ID不合法"); }
+        Paper paper=papers.findAccessible(id,Long.valueOf(userId));
+        if (paper == null) throw error(404,40401,"论文不存在");
+        return paper;
+    }
     private boolean tooLong(String value,int max) { return value != null && value.length()>max; }
     private void cleanup(Path path) {
         if (path == null) return;

@@ -101,3 +101,54 @@ PAPER_STORAGE_DIR 配置非公开文件目录，默认相对于工作目录的 s
 下一步与C约定上传后的解析触发方式；与D对接papers表（无需更改现有schema）。
 当前未实现列表、详情、下载、删除。测试使用模拟Mapper和临时目录，不需要真实数据库。
 真实联调顺序：注册→登录→带token上传。SQL迁移仍由D维护。
+
+
+## F02 列表、详情和文件读取
+
+- GET /api/v1/papers?q=关键词&scope=all&page=1&pageSize=20：默认查询本人及有效组授权论文，scope=owned仅本人；按创建时间、ID倒序，最大每页100。
+- GET /api/v1/papers/{paperId}：论文详情；没有权限或不存在返回404。
+- GET /api/v1/papers/{paperId}/file：PDF二进制响应，inline显示，前端携带Bearer后获取Blob，可用于PDF.js和下载；不套JSON。
+
+三个接口均需Bearer token，并在服务层检查当前用户。SQL通过有效group_papers及group_members判断组授权，用EXISTS避免重复论文。
+真实MySQL联调需要D提供users、papers、group_papers、group_members等相关表；模拟Mapper测试不验证实际SQL，因此撤回发布、非组员、跨组及去重须在数据库准备后补集成验证。
+新增PaperReadTest覆盖搜索分页参数、空列表、无授权、文件读取、文件缺失及目录越界。未改变API合同或数据库迁移。
+
+
+## 论文信息修改与状态查询
+
+PATCH /api/v1/papers/{paperId}，JSON 可传 title、authors、abstractText、keywords，只有上传者可修改。
+省略字段保持原值；显式null返回400，清空可选文本可传空字符串；空对象不修改。
+标题不得为空白且最长300；其余长度与接口文档一致。不替换文件、不修改解析或索引状态。
+GET /api/v1/papers/{paperId}/parse-status，返回 parseStatus、pageCount、parseError、indexStatus、indexError、indexVersion。
+有论文访问权限才可查询；状态只读，不触发解析。前端可每2–3秒轮询，离开页面停止。
+新增UpdatePaperRequest及PaperStatusResponse；修改仍由原Controller/Service/Mapper完成。
+PaperReadTest新增状态权限、非上传者拒绝修改、部分更新及参数检查；实际SQL需待D建表后集成验证。
+
+
+## F06 私人笔记
+
+POST /api/v1/papers/{paperId}/notes：JSON content必填，type默认GENERAL，可传title、pageNo、sourceMessageId。
+GET /api/v1/papers/{paperId}/notes?page=1&pageSize=20：仅本人，按创建时间及ID倒序，最大100条/页。
+PATCH /api/v1/notes/{noteId}：可改type、title、content、pageNo；省略保持不变，显式null暂拒绝；来源消息不可改。
+DELETE /api/v1/notes/{noteId}：删除自己的笔记，成功200、data为null。
+
+均需Bearer。创建需当前论文访问权；历史读取、修改和删除仅检查笔记归属，组撤回后仍可管理私人记录。
+页码需已知PDF页数且在范围内；未解析时可不传页码。sourceMessageId须属于本人同论文ASSISTANT消息。
+P0接受GENERAL/QUESTION/INSIGHT；READING_CARD属P2暂不开放。不自动将私人笔记公开。
+数据库迁移由D提供notes及相关表；此处不自动建表。新增NoteServiceTest使用模拟Mapper，无需数据库。
+真实联调还需验证SQL、生成ID、外键及跨用户隔离。未实现或修改前端。
+
+
+## F07 课题组基础功能
+
+- POST /api/v1/groups：JSON name、description?；201返回Group，创建者为该组MENTOR。
+- GET /api/v1/groups：page/pageSize，返回本人加入的组，创建时间和ID倒序。
+- GET /api/v1/groups/{groupId}：仅成员可读，返回myRole。
+- GET /api/v1/groups/{groupId}/members：仅成员可读，分页返回成员，加入时间及用户ID升序。
+- POST /api/v1/groups/{groupId}/members：导师传username、role?；默认且仅支持STUDENT，201；重复409、账号不存在404。
+
+均需Bearer。非组员访问隐藏为404，组内学生添加成员返回403。组角色不代表全局教师身份。
+创建组与创建导师成员关系放在同一事务；添加成员由数据库复合主键兜底处理并发重复。
+复用已有UserMapper，新增GroupServiceTest覆盖权限、重复成员、参数及事务代理回滚。
+测试中事务回滚使用模拟事务管理器，不代表真实MySQL数据回滚已验证；仍需D提供research_groups及group_members迁移后集成测试。
+本阶段未实现组论文发布和撤回，不提供删除组、移除成员。数据库迁移及接口合同不变。

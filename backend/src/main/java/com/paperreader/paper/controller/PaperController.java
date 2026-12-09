@@ -13,6 +13,37 @@ import org.springframework.web.multipart.MultipartFile;
 public class PaperController {
     private final PaperService papers;
     public PaperController(PaperService papers) { this.papers=papers; }
+    @GetMapping
+    public ApiResponse<com.paperreader.common.page.PageResult<PaperResponse>> list(@AuthenticationPrincipal Jwt user,
+            @RequestParam(required=false) String q, @RequestParam(defaultValue="all") String scope,
+            @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int pageSize, HttpServletRequest request) {
+        return ApiResponse.success(papers.list(user.getSubject(),q,scope,page,pageSize),(String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
+    @GetMapping("/{paperId}")
+    public ApiResponse<PaperResponse> detail(@AuthenticationPrincipal Jwt user,@PathVariable String paperId,HttpServletRequest request) {
+        return ApiResponse.success(papers.detail(user.getSubject(),paperId),(String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
+    @PatchMapping("/{paperId}")
+    public ApiResponse<PaperResponse> update(@AuthenticationPrincipal Jwt user,@PathVariable String paperId,
+            @jakarta.validation.Valid @RequestBody com.paperreader.paper.dto.request.UpdatePaperRequest body,HttpServletRequest request) {
+        return ApiResponse.success(papers.update(user.getSubject(),paperId,body),(String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
+    @GetMapping("/{paperId}/parse-status")
+    public ApiResponse<com.paperreader.paper.dto.response.PaperStatusResponse> status(@AuthenticationPrincipal Jwt user,
+            @PathVariable String paperId,HttpServletRequest request) {
+        return ApiResponse.success(papers.status(user.getSubject(),paperId),(String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
+    @GetMapping("/{paperId}/file")
+    public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> file(@AuthenticationPrincipal Jwt user,@PathVariable String paperId) {
+        var pdf=papers.file(user.getSubject(),paperId);
+        return org.springframework.http.ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .contentLength(pdf.size())
+                .header("Content-Disposition",org.springframework.http.ContentDisposition.inline().filename(pdf.filename(),java.nio.charset.StandardCharsets.UTF_8).build().toString())
+                .header("Cache-Control","private, no-store")
+                .header("X-Content-Type-Options","nosniff")
+                .body(pdf.resource());
+    }
     @PostMapping(consumes="multipart/form-data")
     @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public ApiResponse<PaperResponse> upload(@AuthenticationPrincipal Jwt user,

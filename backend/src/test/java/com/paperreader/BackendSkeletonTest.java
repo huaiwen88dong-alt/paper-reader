@@ -13,6 +13,10 @@ class BackendSkeletonTest {
     com.paperreader.auth.mapper.UserMapper users;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.paperreader.paper.mapper.PaperMapper papers;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.note.mapper.NoteMapper notes;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.group.mapper.GroupMapper groups;
     @Autowired MockMvc mvc;
     @Autowired org.springframework.security.crypto.password.PasswordEncoder passwords;
     @Autowired org.springframework.security.oauth2.jwt.JwtEncoder encoder;
