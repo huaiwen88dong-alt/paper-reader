@@ -21,4 +21,21 @@ public interface GroupMapper {
     java.util.List<MemberResponse> members(@Param("groupId") long groupId,@Param("offset") long offset,@Param("limit") int limit);
     @Select("SELECT COUNT(*) FROM group_members WHERE group_id=#{groupId}")
     long countMembers(long groupId);
+
+    // 发布和撤回按组串行，避免同一发布记录的并发状态竞争。
+    @Select("SELECT id FROM research_groups WHERE id=#{groupId} FOR UPDATE")
+    Long lockGroup(long groupId);
+    @Select("SELECT group_id,paper_id,published_by,published_at,withdrawn_at FROM group_papers WHERE group_id=#{groupId} AND paper_id=#{paperId}")
+    GroupPaper publication(@Param("groupId") long groupId,@Param("paperId") long paperId);
+    @Insert("INSERT INTO group_papers (group_id,paper_id,published_by,published_at) VALUES (#{groupId},#{paperId},#{publishedBy},#{publishedAt})")
+    int publish(GroupPaper row);
+    @Update("UPDATE group_papers SET published_by=#{publishedBy},published_at=#{publishedAt},withdrawn_at=NULL WHERE group_id=#{groupId} AND paper_id=#{paperId}")
+    int republish(GroupPaper row);
+    @Update("UPDATE group_papers SET withdrawn_at=#{now} WHERE group_id=#{groupId} AND paper_id=#{paperId} AND withdrawn_at IS NULL")
+    int withdraw(@Param("groupId") long groupId,@Param("paperId") long paperId,@Param("now") java.time.LocalDateTime now);
+    String PAPER_FILTER=" FROM group_papers gp JOIN papers p ON p.id=gp.paper_id WHERE gp.group_id=#{groupId} AND gp.withdrawn_at IS NULL AND (#{q} IS NULL OR p.title LIKE #{q} OR p.authors LIKE #{q} OR p.abstract_text LIKE #{q} OR p.keywords LIKE #{q})";
+    @Select("SELECT gp.group_id,gp.paper_id,gp.published_by,gp.published_at,gp.withdrawn_at"+PAPER_FILTER+" ORDER BY gp.published_at DESC,gp.paper_id DESC LIMIT #{limit} OFFSET #{offset}")
+    java.util.List<GroupPaper> papers(@Param("groupId") long groupId,@Param("q") String q,@Param("offset") long offset,@Param("limit") int limit);
+    @Select("SELECT COUNT(*)"+PAPER_FILTER)
+    long countPapers(@Param("groupId") long groupId,@Param("q") String q);
 }

@@ -27,5 +27,12 @@ public class GroupController {
     @PostMapping("/{groupId}/members")
     @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public ApiResponse<MemberResponse> add(@AuthenticationPrincipal Jwt user,@PathVariable String groupId,@Valid @RequestBody AddMemberRequest body,HttpServletRequest req){return ApiResponse.success(groups.addMember(user.getSubject(),groupId,body),rid(req));}
+    @PostMapping("/{groupId}/papers")
+    @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public ApiResponse<GroupPaperResponse> publish(@AuthenticationPrincipal Jwt user,@PathVariable String groupId,@Valid @RequestBody PublishPaperRequest body,HttpServletRequest req){return ApiResponse.success(groups.publish(user.getSubject(),groupId,body),rid(req));}
+    @GetMapping("/{groupId}/papers")
+    public ApiResponse<PageResult<GroupPaperResponse>> papers(@AuthenticationPrincipal Jwt user,@PathVariable String groupId,@RequestParam(required=false) String q,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest req){return ApiResponse.success(groups.papers(user.getSubject(),groupId,q,page,pageSize),rid(req));}
+    @DeleteMapping("/{groupId}/papers/{paperId}")
+    public ApiResponse<Void> withdraw(@AuthenticationPrincipal Jwt user,@PathVariable String groupId,@PathVariable String paperId,HttpServletRequest req){groups.withdraw(user.getSubject(),groupId,paperId);return ApiResponse.success(null,rid(req));}
     private String rid(HttpServletRequest req){return (String)req.getAttribute(RequestIdFilter.ATTRIBUTE);}
 }

@@ -152,3 +152,16 @@ P0接受GENERAL/QUESTION/INSIGHT；READING_CARD属P2暂不开放。不自动将�
 复用已有UserMapper，新增GroupServiceTest覆盖权限、重复成员、参数及事务代理回滚。
 测试中事务回滚使用模拟事务管理器，不代表真实MySQL数据回滚已验证；仍需D提供research_groups及group_members迁移后集成测试。
 本阶段未实现组论文发布和撤回，不提供删除组、移除成员。数据库迁移及接口合同不变。
+
+
+## F07 组内论文发布
+
+POST /api/v1/groups/{groupId}/papers，JSON {"paperId":"4"}；201返回GroupPaper。
+GET /api/v1/groups/{groupId}/papers?q=关键词&page=1&pageSize=20；仅成员可查，只返回有效发布，发布时间及论文ID倒序。
+DELETE /api/v1/groups/{groupId}/papers/{paperId}；导师撤回，200、data:null。已撤回重复请求成功，不存在的发布返回404。
+
+仅组内导师能发布或撤回，发布限本人上传论文；有效发布重复提交409，撤回后允许重新发布。
+发布和撤回使用事务及组行锁协调并发；撤回保留group_papers历史，不删除论文、笔记或会话。
+现有PaperMapper的授权SQL只承认withdrawn_at为NULL的发布；撤回一组不影响上传者和其他仍有授权的组。
+GroupPaperTest使用模拟Mapper验证规则；真实MySQL并发、撤回后的文件权限及SQL过滤仍待D建表后集成验证。
+本实现分页逐条通过PaperService读取论文，存在每页多次查询；课程规模先保持服务边界，后续按实际性能优化。

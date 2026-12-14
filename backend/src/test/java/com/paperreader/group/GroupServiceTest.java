@@ -14,7 +14,7 @@ import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 class GroupServiceTest {
     GroupMapper mapper;UserMapper users;GroupService service;
-    @BeforeEach void setup(){mapper=mock(GroupMapper.class);users=mock(UserMapper.class);service=new GroupService(mapper,users,mock(AuthService.class));}
+    @BeforeEach void setup(){mapper=mock(GroupMapper.class);users=mock(UserMapper.class);service=new GroupService(mapper,users,mock(AuthService.class),mock(com.paperreader.paper.service.PaperService.class));}
     void mentor(){when(mapper.membership(2L,1L)).thenReturn(new GroupMember(2L,1L,"MENTOR",LocalDateTime.now()));}
     void student(){when(mapper.membership(2L,3L)).thenReturn(new GroupMember(2L,3L,"STUDENT",LocalDateTime.now()));}
     void target(){when(users.findByUsername("student")).thenReturn(new User(3L,"student","hash","学生",LocalDateTime.now()));}

@@ -18,7 +18,8 @@ public class GroupService {
     private final GroupMapper groups;
     private final UserMapper users;
     private final AuthService auth;
-    public GroupService(GroupMapper groups,UserMapper users,AuthService auth){this.groups=groups;this.users=users;this.auth=auth;}
+    private final com.paperreader.paper.service.PaperService papers;
+    public GroupService(GroupMapper groups,UserMapper users,AuthService auth,com.paperreader.paper.service.PaperService papers){this.groups=groups;this.users=users;this.auth=auth;this.papers=papers;}
     @Transactional
     public GroupResponse create(String userId,CreateGroupRequest body){
         auth.currentUser(userId);long uid=id(userId);
@@ -52,6 +53,37 @@ public class GroupService {
         try{groups.insertMember(new GroupMember(mentor.groupId(),user.id(),"STUDENT",now));}
         catch(DuplicateKeyException ex){throw error(409,40901,"成员已存在");}
         return new MemberResponse(user.id().toString(),user.username(),user.displayName(),"STUDENT",now.toInstant(ZoneOffset.UTC));
+    }
+    @Transactional
+    public GroupPaperResponse publish(String userId,String groupId,PublishPaperRequest body){
+        var member=mentor(userId,groupId);long pid=id(body.paperId());
+        groups.lockGroup(member.groupId());
+        var paper=papers.detail(userId,body.paperId());
+        if(!paper.ownerId().equals(userId))throw error(403,40301,"只能发布本人上传的论文");
+        var existing=groups.publication(member.groupId(),pid);
+        if(existing!=null&&existing.withdrawnAt()==null)throw error(409,40901,"论文已发布");
+        var row=new GroupPaper(member.groupId(),pid,id(userId),LocalDateTime.now(ZoneOffset.UTC),null);
+        try{if(existing==null)groups.publish(row);else groups.republish(row);}
+        catch(DuplicateKeyException ex){throw error(409,40901,"论文已发布");}
+        return new GroupPaperResponse(groupId,paper,userId,row.publishedAt().toInstant(ZoneOffset.UTC));
+    }
+    public PageResult<GroupPaperResponse> papers(String userId,String groupId,String q,int page,int size){
+        var member=membership(userId,groupId);validatePage(page,size);
+        String search=q==null||q.isBlank()?null:"%"+q.trim()+"%";
+        var items=groups.papers(member.groupId(),search,((long)page-1)*size,size).stream()
+                .map(row->new GroupPaperResponse(row.groupId().toString(),papers.detail(userId,row.paperId().toString()),row.publishedBy().toString(),row.publishedAt().toInstant(ZoneOffset.UTC))).toList();
+        return new PageResult<>(items,page,size,groups.countPapers(member.groupId(),search));
+    }
+    @Transactional
+    public void withdraw(String userId,String groupId,String paperId){
+        var member=mentor(userId,groupId);long pid=id(paperId);groups.lockGroup(member.groupId());
+        var row=groups.publication(member.groupId(),pid);
+        if(row==null)throw error(404,40401,"发布记录不存在");
+        if(row.withdrawnAt()==null)groups.withdraw(member.groupId(),pid,LocalDateTime.now(ZoneOffset.UTC));
+    }
+    private GroupMember mentor(String userId,String groupId){
+        var member=membership(userId,groupId);
+        if(!"MENTOR".equals(member.role()))throw error(403,40301,"仅组内导师可操作论文发布");return member;
     }
     private GroupMember membership(String userId,String groupId){
         auth.currentUser(userId);var member=groups.membership(id(groupId),id(userId));
