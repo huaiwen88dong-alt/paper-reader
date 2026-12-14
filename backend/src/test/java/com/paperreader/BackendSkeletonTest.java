@@ -69,4 +69,11 @@ class BackendSkeletonTest {
                 .andExpect(jsonPath("$.requestId").isNotEmpty())
                 .andExpect(header().exists("X-Request-Id"));
     }
+    @Test void invalidRegistrationAndUtf8PasswordLimit() throws Exception {
+        String[] bodies={"{\"username\":\"x\",\"password\":\"password123\",\"displayName\":\"学生\"}",
+                "{\"username\":\"student\",\"password\":\""+"中".repeat(25)+"\",\"displayName\":\"学生\"}",
+                "{\"username\":\"student\",\"password\":\"password123\",\"displayName\":\" \"}"};
+        for(String body:bodies)mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/auth/register").contentType("application/json").content(body)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40001));
+        org.mockito.Mockito.verify(users,org.mockito.Mockito.never()).insert(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
+    }
 }

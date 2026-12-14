@@ -87,4 +87,16 @@ class NoteApiTest {
         mvc.perform(get("/api/v1/papers/2/notes?pageSize=101").header("Authorization",authorization)).andExpect(status().isBadRequest());
         verifyNoInteractions(notes);
     }
+    @Test void rejectsInvalidSourcePageAndType() throws Exception {
+        allowPaper();when(notes.pageCount(2L)).thenReturn(10);
+        String[] bodies={"{\"content\":\"笔记\",\"sourceMessageId\":\"99\"}","{\"content\":\"笔记\",\"pageNo\":11}","{\"content\":\"笔记\",\"type\":\"INVALID\"}"};
+        for(String body:bodies)mvc.perform(post("/api/v1/papers/2/notes").header("Authorization",authorization).contentType("application/json").content(body)).andExpect(status().isBadRequest());
+        verify(notes,never()).insert(any());
+    }
+    @Test void acceptsOwnedAssistantSourceAndValidPage() throws Exception {
+        allowPaper();when(notes.pageCount(2L)).thenReturn(10);when(notes.sourceAllowed(7L,1L,2L)).thenReturn(1);
+        when(notes.insert(any())).thenAnswer(i->{Note n=i.getArgument(0);n.id=3L;return 1;});
+        mvc.perform(post("/api/v1/papers/2/notes").header("Authorization",authorization).contentType("application/json").content("{\"content\":\"笔记\",\"sourceMessageId\":\"7\",\"pageNo\":5}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.sourceMessageId").value("7")).andExpect(jsonPath("$.data.pageNo").value(5));
+    }
 }

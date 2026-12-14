@@ -47,4 +47,24 @@ class PaperUploadTest {
         assertThrows(BusinessException.class,()->service.upload("1",file,"论文",null,null,null));
         verifyNoInteractions(mapper);
     }
+    @Test void rejectsEmptyAndDeclaredOversize() {
+        var empty=new MockMultipartFile("file","a.pdf","application/pdf",new byte[0]);
+        assertEquals(40001,assertThrows(BusinessException.class,()->service.upload("1",empty,"论文",null,null,null)).getCode());
+        var large=mock(org.springframework.web.multipart.MultipartFile.class);when(large.isEmpty()).thenReturn(false);when(large.getSize()).thenReturn(20L*1024*1024+1);
+        assertEquals(41301,assertThrows(BusinessException.class,()->service.upload("1",large,"论文",null,null,null)).getCode());verifyNoInteractions(mapper);
+    }
+    @Test void streamingLimitDoesNotTrustDeclaredSize() throws Exception {
+        var file=mock(org.springframework.web.multipart.MultipartFile.class);
+        when(file.getSize()).thenReturn(5L);when(file.isEmpty()).thenReturn(false);when(file.getOriginalFilename()).thenReturn("a.pdf");when(file.getContentType()).thenReturn("application/pdf");
+        when(file.getInputStream()).thenReturn(new java.io.ByteArrayInputStream(new byte[20*1024*1024+1]));
+        assertEquals(41301,assertThrows(BusinessException.class,()->service.upload("1",file,"论文",null,null,null)).getCode());
+        verifyNoInteractions(mapper);try(var files=Files.list(directory)){assertEquals(0,files.count());}
+    }
+    @Test void ioFailureLeavesNoTemporaryFiles() throws Exception {
+        var file=mock(org.springframework.web.multipart.MultipartFile.class);
+        when(file.getSize()).thenReturn(5L);when(file.isEmpty()).thenReturn(false);when(file.getOriginalFilename()).thenReturn("a.pdf");when(file.getContentType()).thenReturn("application/pdf");
+        when(file.getInputStream()).thenThrow(new java.io.IOException("test failure"));
+        assertEquals(50001,assertThrows(BusinessException.class,()->service.upload("1",file,"论文",null,null,null)).getCode());
+        verifyNoInteractions(mapper);try(var files=Files.list(directory)){assertEquals(0,files.count());}
+    }
 }
