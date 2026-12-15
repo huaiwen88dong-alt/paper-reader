@@ -1,0 +1,24 @@
+{
+  "name": "paper-reader-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-pdf-assets.js",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-pdf-assets.js",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "engines": { "node": "^20.19.0 || >=22.12.0" },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "axios": "^1.13.2",
+    "element-plus": "^2.11.8",
+    "markdown-it": "^14.1.0",
+    "pdfjs-dist": "^5.4.624",
+    "vue": "^3.5.26",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": { "@vitejs/plugin-vue": "^6.0.3", "vite": "^7.3.1" }
+}

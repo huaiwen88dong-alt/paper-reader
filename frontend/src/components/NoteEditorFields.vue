@@ -1,0 +1,43 @@
+<script setup>
+import { ref } from 'vue'
+
+defineProps({ draft: Object, pending: Boolean, error: String, inline: Boolean })
+const title = defineModel('title', { type: String })
+const content = defineModel('content', { type: String })
+const titleInput = ref(null)
+
+function focusTitle() {
+  titleInput.value?.focus({ preventScroll: true })
+}
+
+defineExpose({ focusTitle })
+</script>
+
+<template>
+  <div :class="inline ? 'editor-fields' : 'form-stack'">
+    <p v-if="draft?.pageNo" class="muted editor-page">关联第 {{ draft.pageNo }} 页</p>
+    <blockquote v-if="draft?.location?.kind === 'thought'" class="note-source">{{ draft.location.excerpt }}</blockquote>
+    <label class="field">
+      标题<input ref="titleInput" v-model="title" maxlength="200" :readonly="pending" />
+    </label>
+    <label class="field editor-content">
+      内容<textarea v-model="content" required maxlength="10000" :readonly="pending" />
+    </label>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+  </div>
+</template>
+
+<style scoped>
+.note-source { margin: 0; padding: 8px 12px; border-left: 2px solid var(--line); color: var(--muted); font-size: 13px; max-height: 96px; overflow: auto; }
+.editor-fields { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; padding: 2px 2px 4px; }
+.editor-fields > * { flex-shrink: 0; }
+.editor-fields :is(input, textarea) { font-weight: 400; }
+.editor-fields :is(input, textarea):focus-visible { outline-offset: -2px; }
+.editor-page { margin: 0; }
+.editor-content { min-width: 0; }
+.editor-fields .editor-content { flex: 1 0 auto; display: flex; flex-direction: column; }
+.editor-fields textarea { flex: 1; min-height: 100px; resize: none; line-height: 1.6; }
+@media (max-width: 915px) {
+  .editor-fields :is(input, textarea) { font-size: 16px; }
+}
+</style>
