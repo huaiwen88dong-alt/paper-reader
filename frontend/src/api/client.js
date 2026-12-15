@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { shallowRef } from 'vue'
 
-export const mockEnabled = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK !== 'false'
+export const mockEnabled = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
 const sessionKey = mockEnabled ? 'paper-reader-demo-session' : 'paper-reader-session'
 export const session = shallowRef(JSON.parse(sessionStorage.getItem(sessionKey) || 'null'))
 
@@ -40,6 +40,9 @@ export async function request(method, url, options = {}) {
 
     const response = await client.request(config)
     if (config.responseType) return response.data
+    if (!response.data || !Object.hasOwn(response.data, 'data')) {
+      throw new Error('接口响应格式异常，请检查后端地址与 /api/v1 代理。')
+    }
     return response.data.data
   } catch (error) {
     const status = error.response?.status || error.status

@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties={"app.jwt.secret=test-only-secret-at-least-32-bytes-long",
         "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration"})
 @AutoConfigureMockMvc
-class PaperReadApiTest {
+abstract class PaperApiFixture {
     @TempDir static Path directory;
     @DynamicPropertySource
     static void storage(DynamicPropertyRegistry registry){registry.add("app.storage.paper-dir",()->directory.toString());}
@@ -49,6 +49,9 @@ class PaperReadApiTest {
         when(users.findById(1L)).thenReturn(new User(1L,"student","unused-hash","学生",LocalDateTime.now(ZoneOffset.UTC)));
     }
     Paper paper(String key){var now=LocalDateTime.now();return new Paper(2L,1L,"论文","作者",null,null,"sample.pdf",key,5,3,"READY",null,"READY",null,1,now,now);}
+}
+
+class PaperReadApiTest extends PaperApiFixture {
     @Test void searchPaginationAndEmptyList() throws Exception {
         when(papers.listAccessible(1L,"all","%方法%",20L,20)).thenReturn(java.util.List.of(paper("a.pdf")));
         when(papers.countAccessible(1L,"all","%方法%")).thenReturn(21L);

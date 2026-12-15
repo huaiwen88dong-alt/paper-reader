@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowDown, ArrowLeft, Check, Expand, Fold, MagicStick, Notebook } from '@element-plus/icons-vue'
 import { ElSplitter, ElSplitterPanel } from 'element-plus'
-import { session } from '../api/client'
+import { mockEnabled, session } from '../api/client'
 import { retryStage } from '../api/papers'
 import { noteLocation } from '../api/notes'
 import { usePaper } from '../api/usePaper'
@@ -18,7 +18,7 @@ const paperId = route.params.paperId
 const { paper, loading, error, accessDenied, statusError, checkingStatus, load, refreshStatus } = usePaper(paperId)
 const outlineOpen = ref(true)
 const mobilePanel = ref('')
-const tab = ref('assistant')
+const tab = ref(mockEnabled ? 'assistant' : 'notes')
 const zoom = ref('fit')
 const zoomOptions = [
   { value: 'fit', label: '适合宽度' },
@@ -41,7 +41,7 @@ const statusMessage = computed(() => {
   const { parseStatus, indexStatus, parseError, indexError } = paper.value
   if (parseStatus === 'FAILED') return parseError ? '论文解析失败：' + parseError : '论文解析失败，仍可阅读 PDF。'
   if (parseStatus === 'PARSING') return '正在解析论文，PDF 仍可阅读。'
-  if (parseStatus !== 'READY') return '论文等待解析，PDF 可先阅读。'
+  if (parseStatus !== 'READY') return '论文等待解析，可阅读 PDF。页数确认前新笔记不向服务器保存页码。'
   if (indexStatus === 'FAILED') return indexError ? '论文索引失败：' + indexError : '论文索引失败，仍可阅读 PDF。'
   if (indexStatus === 'INDEXING') return '正在建立索引，完成后可使用 AI。'
   if (indexStatus !== 'READY') return '论文等待建立索引，完成后可使用 AI。'
@@ -102,7 +102,7 @@ function noteFromSelection(selection) {
   openNoteDraft({
     kind: excerpt ? '阅读摘录' : '个人思考',
     type: excerpt ? 'GENERAL' : 'INSIGHT',
-    pageNo: selection.pageNo,
+    pageNo: paper.value.pageCount ? selection.pageNo : undefined,
     content: excerpt ? selection.excerpt.trim() : '',
     location: selection,
   })
@@ -219,17 +219,18 @@ function followOutline(item) {
         <ElSplitterPanel class="tools-pane" size="34%" min="28%">
           <aside class="tools surface" :class="{ 'mobile-visible': mobilePanel === 'tools' }" aria-label="阅读辅助">
             <el-tabs v-model="tab" class="reader-tabs" stretch>
-              <el-tab-pane name="assistant">
+              <el-tab-pane name="assistant" lazy>
                 <template #label>
                   <span class="tab-label"><MagicStick /> AI 助手</span>
                 </template>
-                <AssistantPanel :paper-id="paperId" :ready="aiReady" :page-no="currentPage" @citation="followCitation" @conversation="rememberConversation" @save-note="noteFromAnswer" />
+                <p v-if="!aiReady" class="muted">解析和索引完成后可使用 AI 助手。</p>
+                <AssistantPanel v-else :paper-id="paperId" :ready="aiReady" :page-no="currentPage" @citation="followCitation" @conversation="rememberConversation" @save-note="noteFromAnswer" />
               </el-tab-pane>
               <el-tab-pane name="notes" lazy>
                 <template #label>
                   <span class="tab-label"><Notebook /> 笔记</span>
                 </template>
-                <NotesPanel :paper-id="paperId" :current-page="currentPage" :incoming-draft="noteDraft" @page="followCitation" @draft-consumed="noteDraft = null" />
+                <NotesPanel :paper-id="paperId" :current-page="paper.pageCount ? currentPage : 0" :incoming-draft="noteDraft" @page="followCitation" @draft-consumed="noteDraft = null" />
               </el-tab-pane>
             </el-tabs>
           </aside>

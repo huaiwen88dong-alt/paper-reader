@@ -134,9 +134,12 @@ async function submit() {
     const { title, authors, abstractText, keywords } = form
     let paper
     if (props.paper) {
-      paper = await updatePaper(props.paper.id, {
-        title, authors: authors || null, abstractText: abstractText || null, keywords: keywords || null,
-      })
+      // PATCH 省略未修改字段，清空可选文本时发送空字符串。
+      const changes = Object.fromEntries(
+        Object.entries({ title, authors, abstractText, keywords })
+          .filter(([key, value]) => value !== (props.paper[key] ?? '')),
+      )
+      paper = await updatePaper(props.paper.id, changes)
     } else {
       paper = await uploadPaper(form)
     }

@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
     plugins: [vue()],
     server: {
       proxy: {
-        '/api/v1': { target: env.PAPER_READER_API_TARGET || 'http://localhost:8080' },
+        '/api/v1': { target: env.PAPER_READER_API_TARGET || 'http://127.0.0.1:8080' },
       },
     },
   }

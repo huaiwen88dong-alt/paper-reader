@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
+import { getGroup } from '../api/groups'
 import { request, session } from '../api/client'
 import { formatDate } from '../format'
 
@@ -100,7 +101,7 @@ watch(tab, () => {
 })
 onMounted(async () => {
   try {
-    const group = await request('get', '/groups/' + props.groupId)
+    const group = await getGroup(props.groupId)
     mentor.value = group.myRole === 'MENTOR'
     await load()
   } catch (failure) {

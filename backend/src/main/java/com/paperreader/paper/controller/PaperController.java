@@ -1,5 +1,6 @@
 package com.paperreader.paper.controller;
 import com.paperreader.paper.service.PaperService;
+import com.paperreader.paper.service.PaperLifecycleService;
 import com.paperreader.paper.dto.response.PaperResponse;
 import com.paperreader.common.response.ApiResponse;
 import com.paperreader.common.web.RequestIdFilter;
@@ -12,7 +13,32 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/v1/papers")
 public class PaperController {
     private final PaperService papers;
-    public PaperController(PaperService papers) { this.papers=papers; }
+    private final PaperLifecycleService lifecycle;
+    public PaperController(PaperService papers, PaperLifecycleService lifecycle) {
+        this.papers=papers;
+        this.lifecycle=lifecycle;
+    }
+
+    @PostMapping("/{paperId}/parse-retry")
+    public ApiResponse<PaperLifecycleService.ParseRetry> retryParse(@AuthenticationPrincipal Jwt user,
+            @PathVariable String paperId, HttpServletRequest request) {
+        return ApiResponse.success(lifecycle.retryParse(user.getSubject(), paperId),
+                (String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
+
+    @PostMapping("/{paperId}/index-retry")
+    public ApiResponse<PaperLifecycleService.IndexRetry> retryIndex(@AuthenticationPrincipal Jwt user,
+            @PathVariable String paperId, HttpServletRequest request) {
+        return ApiResponse.success(lifecycle.retryIndex(user.getSubject(), paperId),
+                (String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
+
+    @DeleteMapping("/{paperId}")
+    public ApiResponse<Void> delete(@AuthenticationPrincipal Jwt user,
+            @PathVariable String paperId, HttpServletRequest request) {
+        lifecycle.delete(user.getSubject(), paperId);
+        return ApiResponse.success(null, (String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
     @GetMapping
     public ApiResponse<com.paperreader.common.page.PageResult<PaperResponse>> list(@AuthenticationPrincipal Jwt user,
             @RequestParam(required=false) String q, @RequestParam(defaultValue="all") String scope,

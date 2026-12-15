@@ -16,6 +16,11 @@ export async function loadPages(fetchPage) {
   return items
 }
 
+export function withLocation(note) {
+  const location = noteLocation(note)
+  return { ...note, location, pageNo: note.pageNo ?? location?.pageNo }
+}
+
 export function noteLocation(note) {
   const key = locationKey(note)
   if (mockEnabled) return demoLocations.get(key) || null

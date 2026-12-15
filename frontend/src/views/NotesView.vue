@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowRight, Notebook } from '@element-plus/icons-vue'
 import { listPapers } from '../api/papers'
-import { deleteNote, listPaperNotes, loadPages, noteKind, noteLocation } from '../api/notes'
+import { deleteNote, listPaperNotes, loadPages, noteKind, withLocation } from '../api/notes'
 import { formatDate } from '../format'
 import { privateRecordLinks } from '../privateRecords'
 import { recentPaperIds } from '../readingHistory'
@@ -58,7 +58,7 @@ async function load() {
   for (let index = 0; index < papers.length && !disposed; index += 6) {
     const results = await Promise.allSettled(papers.slice(index, index + 6).map(async (paper) => {
       const notes = await loadPages((params) => listPaperNotes(paper.id, params))
-      return { ...paper, notes: notes.map((note) => ({ ...note, location: noteLocation(note) })) }
+      return { ...paper, notes: notes.map(withLocation) }
     }))
     if (disposed) return
     for (const result of results) {
@@ -79,7 +79,7 @@ function noteTarget(paper, note) {
 
 function saved(note) {
   const group = groups.value.find((item) => item.id === note.paperId)
-  group.notes = group.notes.map((item) => item.id === note.id ? { ...note, location: item.location } : item)
+  group.notes = group.notes.map((item) => item.id === note.id ? withLocation(note) : item)
   group.notes.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 

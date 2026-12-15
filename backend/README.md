@@ -1,6 +1,6 @@
 # Java 后端
 
-当前为 Spring Boot 工程骨架，尚未实现注册登录等业务接口。
+当前已接入用户认证、论文、笔记和课题组接口。
 Java 源码目标版本为 17；Spring Boot 固定为 3.5.16。后续 Spring AI 版本由 C 集成时共同验证。
 
 ## 分层职责
@@ -25,6 +25,24 @@ src/main/java/com/paperreader/
 B 的每个业务模块划分为 controller、service、service/impl、mapper、entity、dto/request、dto/response。
 package-info.java 说明该层用途，业务类在实现对应功能时添加，避免空 Controller 被误认为可用接口。
 调用方向：Controller → Service → Mapper；Entity 对应数据库，DTO 对应前后端数据。
+
+## F02/F03 重试与删除联调
+
+在 `/api/v1/papers/{paperId}` 下，上传者可通过 `POST parse-retry` 和
+`POST index-retry` 重试失败阶段。成功返回 PENDING，客户端继续轮询 parse-status。
+索引重试不增加版本号。删除使用 `DELETE /api/v1/papers/{paperId}`。
+
+C 接入时提供一个实现 `paper.service.PaperProcessing` 的 Spring Bean。
+
+- `enqueue` 应在有界执行器接收任务后返回，拒绝时抛异常。解析从原 PDF 开始，
+  完成后继续索引。单独重建索引时，复用原版本切片，按论文和版本清理旧点。
+  消费者按论文互斥并原子认领 PENDING，重启时恢复未完成任务。
+- `removeVectors` 等待本论文在途操作退出，只清理指定论文的所有版本，
+  确认清理完成后返回。超时或失败必须抛异常。B 在网络调用前关闭 READY，
+  调用后复查关联记录，数据库提交后再清理 PDF。若磁盘清理失败，按
+  `paperFileCleanupFailed` 日志中的存储键人工核对并清理孤立文件。
+- 未注册此 Bean 时，重试和需要清理向量的删除返回 50001，保留数据库原文。
+  未启动处理且无切片、无业务关联的待处理上传仍可删除。
 
 ## 启动与验证
 

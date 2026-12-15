@@ -1,7 +1,8 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { mockEnabled, openDemoSession, request, setSession } from '../api/client'
+import { registerUser, login } from '../api/auth'
+import { mockEnabled, openDemoSession, setSession } from '../api/client'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,8 +33,8 @@ async function submit() {
 
   pending.value = true
   try {
-    if (register.value) await request('post', '/auth/register', { data: { username, password, displayName } })
-    const result = await request('post', '/auth/login', { data: { username, password } })
+    if (register.value) await registerUser({ username, password, displayName })
+    const result = await login({ username, password })
     await enter(result)
   } catch (failure) {
     error.value = failure.message

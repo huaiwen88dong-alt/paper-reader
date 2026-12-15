@@ -1,7 +1,7 @@
 <script setup>
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
-import { deleteNote, listPaperNotes, noteKind, noteLocation } from '../api/notes'
+import { deleteNote, listPaperNotes, noteKind, withLocation } from '../api/notes'
 import { formatDate } from '../format'
 import NoteEditor from './NoteEditor.vue'
 
@@ -23,7 +23,7 @@ async function load() {
   error.value = ''
   try {
     const result = await listPaperNotes(props.paperId, { page: page.value })
-    items.value = result.items.map((note) => ({ ...note, location: noteLocation(note) }))
+    items.value = result.items.map(withLocation)
     total.value = result.total
   } catch (failure) {
     error.value = failure.message

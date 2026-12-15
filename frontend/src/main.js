@@ -6,8 +6,9 @@ import {
 } from 'element-plus'
 import 'element-plus/dist/index.css'
 import './style.css'
+import { currentUser } from './api/auth'
 import App from './App.vue'
-import { mockEnabled, openDemoSession, request, session, setSession } from './api/client'
+import { mockEnabled, openDemoSession, session, setSession } from './api/client'
 
 async function restoreSession() {
   if (mockEnabled) {
@@ -19,7 +20,7 @@ async function restoreSession() {
   if (!savedSession) return
 
   try {
-    const user = await request('get', '/users/me')
+    const user = await currentUser()
     setSession({ ...savedSession, user })
   } catch (failure) {
     // The client clears expired credentials. The initial route guard preserves the requested URL.

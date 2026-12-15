@@ -104,14 +104,29 @@ public class PaperService {
             return new PdfFile(new org.springframework.core.io.FileSystemResource(real),paper.originalFilename(),Files.size(real));
         } catch (IOException | InvalidPathException ex) { throw error(404,40401,"文件不存在"); }
     }
-    private Paper accessible(String userId,String paperId) {
+    Paper accessible(String userId,String paperId) {
         auth.currentUser(userId);
         long id;
         try { id=Long.parseLong(paperId); if (id<=0) throw new NumberFormatException(); }
         catch (NumberFormatException ex) { throw error(400,40001,"论文ID不合法"); }
         Paper paper=papers.findAccessible(id,Long.valueOf(userId));
-        if (paper == null) throw error(404,40401,"论文不存在");
+        if (paper == null || deleting.contains(id)) throw error(404,40401,"论文不存在");
         return paper;
+    }
+    // V1 单实例，删除期间阻止新的论文访问和重试。
+    private final Set<Long> deleting = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    boolean beginDelete(long id) { return deleting.add(id); }
+    void endDelete(long id) { deleting.remove(id); }
+
+    Path storedPath(Paper paper) {
+        String key = paper.storageKey();
+        if (key == null || !key.matches("[a-zA-Z0-9_-]+[.]pdf"))
+            throw error(500,50001,"论文存储信息异常");
+        Path path = root.resolve(key);
+        if (Files.isSymbolicLink(path) || Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+            throw error(500,50001,"论文存储信息异常");
+        return path;
     }
     private boolean tooLong(String value,int max) { return value != null && value.length()>max; }
     private void cleanup(Path path) {

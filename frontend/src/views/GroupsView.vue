@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowRight, Plus } from '@element-plus/icons-vue'
-import { request } from '../api/client'
+import * as groupApi from '../api/groups'
 import { listPapers } from '../api/papers'
 import { formatDate } from '../format'
 import CollectionPage from '../components/CollectionPage.vue'
@@ -70,22 +70,21 @@ async function load() {
   try {
     if (!id) {
       group.value = null
-      const firstPage = await request('get', '/groups', { params: { page: 1, pageSize: 100 } })
+      const firstPage = await groupApi.listGroups({ page: 1, pageSize: 100 })
       if (active !== requestNumber) return
       const items = [...firstPage.items]
       const totalPages = Math.ceil(firstPage.total / firstPage.pageSize)
       for (let page = 2; page <= totalPages; page += 1) {
-        const result = await request('get', '/groups', { params: { page, pageSize: firstPage.pageSize } })
+        const result = await groupApi.listGroups({ page, pageSize: firstPage.pageSize })
         if (active !== requestNumber) return
         items.push(...result.items)
       }
       groups.value = items
     } else {
-      const path = '/groups/' + id
       const [details, people, papers] = await Promise.all([
-        request('get', path),
-        request('get', path + '/members', { params: { page: memberPage.value } }),
-        request('get', path + '/papers', { params: { page: paperPage.value } }),
+        groupApi.getGroup(id),
+        groupApi.listMembers(id, { page: memberPage.value }),
+        groupApi.listPublications(id, { page: paperPage.value }),
       ])
       if (active !== requestNumber) return
       group.value = details
@@ -131,18 +130,15 @@ async function save() {
   busy.value = true
   try {
     if (panel.value === 'create') {
-      const created = await request('post', '/groups', {
-        data: { name: name.value, description: description.value || null },
-      })
+      const created = await groupApi.createGroup({ name: name.value, description: description.value || null })
       panel.value = ''
       await router.push('/groups/' + created.id)
       return
     }
-    const path = '/groups/' + groupId.value
     if (panel.value === 'member') {
-      await request('post', path + '/members', { data: { username: username.value } })
+      await groupApi.addMember(groupId.value, username.value)
     } else {
-      await request('post', path + '/papers', { data: { paperId: chosenPaper.value } })
+      await groupApi.publishPaper(groupId.value, chosenPaper.value)
     }
     panel.value = ''
     await load()
@@ -156,7 +152,7 @@ async function save() {
 async function withdraw(id) {
   busy.value = true
   try {
-    await request('delete', '/groups/' + groupId.value + '/papers/' + id)
+    await groupApi.withdrawPaper(groupId.value, id)
     if (publications.value.length === 1 && paperPage.value > 1) paperPage.value -= 1
     else await load()
   } catch (failure) {

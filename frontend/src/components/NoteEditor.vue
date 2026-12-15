@@ -45,7 +45,7 @@ async function submit() {
   error.value = ''
   const draft = props.draft
   try {
-    const note = await saveNote(draft, { title: title.value.trim() || null, content: content.value.trim() })
+    const note = await saveNote(draft, { title: title.value.trim() || (draft.id ? '' : null), content: content.value.trim() })
     emit('saved', note, draft)
     if (props.draft === draft) emit('close')
   } catch (failure) {
