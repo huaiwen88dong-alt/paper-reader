@@ -38,3 +38,6 @@ storage/
 
 # Workspace Maven dependency cache
 .m2-cache/
+
+/.local-dev/
+__pycache__/

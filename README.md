@@ -10,19 +10,6 @@
 - `backend/`：Java 后端；B 负责 common、config、auth、paper、note、group。
 - `deploy/`：D 负责的部署配置目录。
 
-## 当前状态
+## 本地启动
 
-后端已加入 Spring Boot 工程骨架、公共响应、异常处理和安全配置；业务接口和数据库迁移尚未实现。启动与分层说明见 backend/README.md。
-后端暂按 `com.paperreader` 组织包路径，模块内采用 controller → service → mapper 分层，dto 与 entity 分离。
-`.gitkeep` 用于让 Git 保留空目录，添加实际文件后可删除。
-
-## 后续启动与部署准备
-
-1. 团队确认 Java 17、Spring Boot 3.x 与 Spring AI 的兼容精确版本及基础包名。
-2. B 已添加后端工程与公共基座，接下来实现 F01 注册登录及 JWT 鉴权。
-3. A 初始化 Vue 3 工程并提交 package-lock.json；C 接入解析及 RAG；D 提供 Flyway 迁移与部署配置。
-4. 配置 MySQL、Qdrant、文件存储和服务端环境变量；密钥不得提交。
-5. 工程初始化后补充真实启动、构建及部署命令。
-
-B 的实现顺序建议：基础设施 → F01 注册登录 → F02 上传及文件权限 → F06 私人笔记 → F07 课题组。
-接口以 docs/02_统一接口文档.md 为准，数据库结构以 docs/04_数据库构建文档.md 为准。
+后端已实现注册登录、论文上传与读取、私人笔记、课题组、评论与阅读反馈。Windows 在仓库根目录运行 `python deploy/local.py --build` 即可构建并启动独立开发库和后端。手动接入已有服务时请按 [数据库建库、启动与验收说明](deploy/README.md) 创建 MySQL 空库并配置环境变量，启动后 Flyway 自动建立 13 张业务表。接口说明见 [后端 README](backend/README.md)。解析与向量索引仍待 C 接入。

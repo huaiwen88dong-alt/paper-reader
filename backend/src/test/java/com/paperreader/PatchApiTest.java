@@ -23,6 +23,8 @@ class PatchApiTest {
     @MockitoBean PaperMapper papers;
     @MockitoBean NoteMapper notes;
     @MockitoBean GroupMapper groups;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.discussion.mapper.DiscussionMapper discussion;
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
     String token;

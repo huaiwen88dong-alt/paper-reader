@@ -25,6 +25,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GroupApiTest {
     @MockitoBean UserMapper users;
     @MockitoBean GroupMapper groups;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.discussion.mapper.DiscussionMapper discussion;
     @MockitoBean PaperMapper papers;
     @MockitoBean NoteMapper notes;
     @Autowired MockMvc mvc;
