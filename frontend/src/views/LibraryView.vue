@@ -27,12 +27,31 @@ const error = ref('')
 const uploadOpen = ref(false)
 const preferences = reactive(new Map())
 const favoritesOnly = ref(false)
+const statusFilter = ref('all')
+const statusOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'processing', label: '待处理' },
+  { value: 'ready', label: '可问答' },
+  { value: 'parseFailed', label: '解析失败' },
+  { value: 'indexFailed', label: '索引失败' },
+]
 let timer
 let requestNumber = 0
 
+function statusGroup(paper) {
+  if (paper.parseStatus === 'FAILED') return 'parseFailed'
+  if (paper.parseStatus === 'READY') {
+    if (paper.indexStatus === 'FAILED') return 'indexFailed'
+    if (paper.indexStatus === 'READY') return 'ready'
+  }
+  return 'processing'
+}
+
 const visiblePapers = computed(() => {
-  if (!favoritesOnly.value) return papers.value
-  return papers.value.filter((paper) => preferences.get(paper.id)?.favorite)
+  let list = papers.value
+  if (favoritesOnly.value) list = list.filter((paper) => preferences.get(paper.id)?.favorite)
+  if (statusFilter.value !== 'all') list = list.filter((paper) => statusGroup(paper) === statusFilter.value)
+  return list
 })
 
 function isFavorite(paper) {
@@ -184,6 +203,9 @@ onBeforeUnmount(() => {
               <option value="all">全部可读</option>
               <option value="owned">我上传的</option>
             </select>
+            <select v-model="statusFilter" class="input scope" aria-label="状态筛选">
+              <option v-for="option in statusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
             <button class="favorites-toggle" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">
               <StarFilled v-if="favoritesOnly" aria-hidden="true" /><Star v-else aria-hidden="true" />
               只看收藏
@@ -197,8 +219,9 @@ onBeforeUnmount(() => {
             <button class="button" @click="load">重试</button>
           </div>
           <div v-else-if="!visiblePapers.length" class="empty">
-            <p>{{ query ? '没有匹配的论文。' : (favoritesOnly ? '还没有收藏的论文。' : '论文库还没有论文。') }}</p>
+            <p>{{ query ? '没有匹配的论文。' : (statusFilter !== 'all' ? '没有符合该状态的论文。' : (favoritesOnly ? '还没有收藏的论文。' : '论文库还没有论文。')) }}</p>
             <button v-if="query" class="button" @click="query = ''">清空搜索</button>
+            <button v-else-if="statusFilter !== 'all'" class="button" @click="statusFilter = 'all'">查看全部状态</button>
             <button v-else-if="favoritesOnly" class="button" @click="favoritesOnly = false">查看全部论文</button>
             <button v-else class="button primary" @click="uploadOpen = true">上传论文</button>
           </div>

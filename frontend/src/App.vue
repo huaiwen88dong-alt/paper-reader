@@ -4,11 +4,16 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowRight, Files, Notebook, User } from '@element-plus/icons-vue'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { session, setSession } from './api/client'
+import { updateProfile } from './api/auth'
 
 const route = useRoute()
 const router = useRouter()
 const railOpen = ref(false)
 const railCollapsed = ref(false)
+const profileOpen = ref(false)
+const displayName = ref('')
+const profileSaving = ref(false)
+const profileError = ref('')
 const isReader = computed(() => route.name === 'reader')
 const isCollection = computed(() => ['library', 'notes', 'groups'].includes(route.name))
 const isRailCollapsed = computed(() => !isReader.value && railCollapsed.value)
@@ -27,6 +32,36 @@ function toggleRail() {
 function logout() {
   setSession(null)
   router.replace('/login')
+}
+
+function openProfile() {
+  displayName.value = session.value?.user.displayName || ''
+  profileError.value = ''
+  profileOpen.value = true
+}
+
+async function saveProfile() {
+  if (profileSaving.value) return
+  const name = displayName.value.trim()
+  if (!name) {
+    profileError.value = '显示名称不能为空。'
+    return
+  }
+  if (name.length > 64) {
+    profileError.value = '显示名称不能超过 64 字。'
+    return
+  }
+  profileSaving.value = true
+  profileError.value = ''
+  try {
+    const user = await updateProfile({ displayName: name })
+    setSession({ ...session.value, user })
+    profileOpen.value = false
+  } catch (failure) {
+    profileError.value = failure.message
+  } finally {
+    profileSaving.value = false
+  }
 }
 </script>
 
@@ -66,6 +101,7 @@ function logout() {
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item disabled>{{ session?.user.displayName }}</el-dropdown-item>
+              <el-dropdown-item @click="openProfile">修改显示名</el-dropdown-item>
               <el-dropdown-item @click="logout">退出登录</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -82,5 +118,19 @@ function logout() {
       </RouterView>
     </main>
   </div>
+
+  <el-dialog v-model="profileOpen" class="paperlark-dialog" title="修改显示名" width="min(420px, calc(100vw - 28px))" align-center append-to-body :show-close="!profileSaving" :close-on-click-modal="!profileSaving" :close-on-press-escape="!profileSaving">
+    <form id="profile-form" class="form-stack" @submit.prevent="saveProfile">
+      <label class="field">
+        显示名称
+        <input v-model.trim="displayName" maxlength="64" required autocomplete="nickname" :readonly="profileSaving" />
+      </label>
+      <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
+    </form>
+    <template #footer>
+      <button class="button" type="button" :disabled="profileSaving" @click="profileOpen = false">取消</button>
+      <button class="button primary" type="submit" form="profile-form" :disabled="profileSaving || !displayName.trim()">{{ profileSaving ? '保存中…' : '保存' }}</button>
+    </template>
+  </el-dialog>
  </el-config-provider>
 </template>

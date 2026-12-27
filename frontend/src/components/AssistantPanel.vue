@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowRight, MagicStick, Reading } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import { ElMessage } from 'element-plus'
-import { ask, listMessages, paperConversation } from '../api/ai'
+import { ask, listMessages } from '../api/ai'
 import { saveNote } from '../api/notes'
 
 const props = defineProps({
@@ -12,6 +12,7 @@ const props = defineProps({
   ready: Boolean,
   readOnly: Boolean,
   savedConversationId: String,
+  conversationId: String,
   selectionRequest: Object,
 })
 const emit = defineEmits(['citation', 'conversation', 'selection-consumed'])
@@ -23,7 +24,7 @@ markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => 
   tokens[index].attrSet('rel', 'noopener noreferrer')
   return renderer.renderToken(tokens, index, options)
 }
-const conversationId = ref('')
+const activeId = ref('')
 const items = ref([])
 const question = ref('')
 const error = ref('')
@@ -36,11 +37,12 @@ const consent = ref(false)
 const explainMode = ref('EXPLAIN')
 const selectionText = ref('')
 const savingNote = ref(null)
+const savingCard = ref(null)
 const pageSize = 100
 let currentPage = 1
 
 const canAsk = computed(() =>
-  props.ready && consent.value && !pending.value && !loading.value && Boolean(conversationId.value) && !failedRequest.value)
+  props.ready && consent.value && !pending.value && !loading.value && Boolean(activeId.value) && !failedRequest.value)
 const failedPrompt = computed(() => (failedRequest.value?.question || failedRequest.value?.selectedText || '').trim())
 
 function createRequestId() {
@@ -67,17 +69,23 @@ async function loadHistory() {
   if (props.readOnly && !props.savedConversationId) return
   loading.value = true
   error.value = ''
+  failedRequest.value = null
   try {
     if (props.readOnly) {
-      conversationId.value = props.savedConversationId
+      activeId.value = props.savedConversationId
     } else {
-      const conversation = await paperConversation(props.paperId)
-      conversationId.value = conversation.id
-      emit('conversation', conversation.id)
+      activeId.value = props.conversationId
+      if (activeId.value) emit('conversation', activeId.value)
     }
-    let history = await listMessages(conversationId.value, { page: 1, pageSize })
+    if (!activeId.value) {
+      items.value = []
+      older.value = false
+      currentPage = 1
+      return
+    }
+    let history = await listMessages(activeId.value, { page: 1, pageSize })
     currentPage = Math.max(1, Math.ceil(history.total / pageSize))
-    if (currentPage > 1) history = await listMessages(conversationId.value, { page: currentPage, pageSize })
+    if (currentPage > 1) history = await listMessages(activeId.value, { page: currentPage, pageSize })
     items.value = history.items
     older.value = currentPage > 1
   } catch (failure) {
@@ -92,7 +100,7 @@ async function loadOlder() {
   loading.value = true
   error.value = ''
   try {
-    const result = await listMessages(conversationId.value, { page: currentPage - 1, pageSize })
+    const result = await listMessages(activeId.value, { page: currentPage - 1, pageSize })
     items.value = [...result.items, ...items.value]
     currentPage -= 1
     older.value = currentPage > 1
@@ -110,7 +118,7 @@ function mergeMessages(result) {
 }
 
 async function send(mode, payload = {}) {
-  if (pending.value || loading.value || !props.ready || !consent.value || !conversationId.value) return
+  if (pending.value || loading.value || !props.ready || !consent.value || !activeId.value) return
   if (failedRequest.value) return
 
   const data = { mode, clientRequestId: createRequestId() }
@@ -139,7 +147,7 @@ async function send(mode, payload = {}) {
   error.value = ''
   failedRequest.value = null
   try {
-    const result = await ask(conversationId.value, data)
+    const result = await ask(activeId.value, data)
     mergeMessages(result)
   } catch (failure) {
     failedRequest.value = data
@@ -151,14 +159,14 @@ async function send(mode, payload = {}) {
 }
 
 async function retry() {
-  if (pending.value || loading.value || !props.ready || !consent.value || !conversationId.value) return
+  if (pending.value || loading.value || !props.ready || !consent.value || !activeId.value) return
   const data = failedRequest.value
   if (!data) return
   failedRequest.value = null
   pending.value = true
   error.value = ''
   try {
-    const result = await ask(conversationId.value, data)
+    const result = await ask(activeId.value, data)
     mergeMessages(result)
   } catch (failure) {
     failedRequest.value = data
@@ -191,6 +199,22 @@ async function saveToNote(message) {
   }
 }
 
+async function saveToReadingCard(message) {
+  if (savingCard.value || message.role !== 'ASSISTANT') return
+  savingCard.value = message.id
+  try {
+    await saveNote(
+      { paperId: props.paperId, type: 'READING_CARD', sourceMessageId: message.id },
+      { title: '阅读卡片', content: message.content },
+    )
+    ElMessage.success('已保存为阅读卡片')
+  } catch (failure) {
+    ElMessage.error(failure.message)
+  } finally {
+    savingCard.value = null
+  }
+}
+
 watch(() => props.selectionRequest, (request) => {
   if (!request || props.readOnly) return
   const mode = request.mode === 'TRANSLATE' ? 'TRANSLATE' : 'EXPLAIN'
@@ -199,6 +223,10 @@ watch(() => props.selectionRequest, (request) => {
   emit('selection-consumed')
   if (selectionText.value.trim()) send(mode, { selectedText: selectionText.value.trim(), pageNo: request.pageNo })
 }, { immediate: true })
+
+watch(() => props.conversationId, () => {
+  if (!props.readOnly) loadHistory()
+})
 
 onMounted(loadHistory)
 </script>
@@ -236,6 +264,9 @@ onMounted(loadHistory)
           <div v-if="!readOnly" class="message-actions">
             <button class="button" type="button" :disabled="savingNote === message.id || pending" @click="saveToNote(message)">
               {{ savingNote === message.id ? '保存中…' : '存为笔记' }}
+            </button>
+            <button class="button" type="button" :disabled="savingCard === message.id || pending" @click="saveToReadingCard(message)">
+              {{ savingCard === message.id ? '保存中…' : '存为阅读卡片' }}
             </button>
           </div>
         </template>

@@ -37,7 +37,7 @@ function locationKey(note) {
 }
 
 export async function saveNote(draft, data) {
-  if (draft.id) return request('patch', '/notes/' + draft.id, { data })
+  if (draft.id) return request('patch', '/notes/' + draft.id, { data: { ...data, type: draft.type || 'INSIGHT' } })
   const note = await request('post', '/papers/' + draft.paperId + '/notes', {
     data: { ...data, type: draft.type || 'INSIGHT', pageNo: draft.pageNo, sourceMessageId: draft.sourceMessageId },
   })
@@ -72,6 +72,7 @@ export async function deleteNote(note) {
 }
 
 export function noteKind(note, location) {
+  if (note.type === 'READING_CARD') return '阅读卡片'
   if (note.sourceMessageId) return 'AI 总结'
   return location?.kind === 'excerpt' ? '阅读摘录' : '个人思考'
 }

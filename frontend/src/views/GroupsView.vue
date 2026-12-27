@@ -39,6 +39,17 @@ const memberPage = ref(1)
 const paperPage = ref(1)
 const memberTotal = ref(0)
 const paperTotal = ref(0)
+const readingItems = ref([])
+const readingPage = ref(1)
+const readingTotal = ref(0)
+const readingLoading = ref(false)
+const readingError = ref('')
+const readingStatusText = {
+  UNREAD: '未读',
+  READING: '阅读中',
+  READ: '已读',
+  REVIEW: '待复习',
+}
 const tab = ref('papers')
 const panel = ref('')
 const name = ref('')
@@ -162,6 +173,32 @@ async function withdraw(id) {
   }
 }
 
+function memberProgress(member) {
+  const label = readingStatusText[member.status] || '未读'
+  return member.lastPage != null ? label + ' · 第 ' + member.lastPage + ' 页' : label
+}
+
+async function loadReadingList() {
+  if (!groupId.value) return
+  readingLoading.value = true
+  readingError.value = ''
+  try {
+    const result = await groupApi.readingList(groupId.value, { page: readingPage.value, pageSize: 20 })
+    readingItems.value = result.items
+    readingTotal.value = result.total
+  } catch (failure) {
+    readingError.value = failure.message
+  } finally {
+    readingLoading.value = false
+  }
+}
+
+watch(tab, (value) => {
+  if (value === 'reading') loadReadingList()
+})
+watch(readingPage, () => {
+  if (tab.value === 'reading') loadReadingList()
+})
 watch(groupFilter, () => { groupsPage.value = 1 })
 watch([groupId, memberPage, paperPage], ([id], previous) => {
   if (id !== previous[0]) {
@@ -169,6 +206,8 @@ watch([groupId, memberPage, paperPage], ([id], previous) => {
     tab.value = 'papers'
     memberPage.value = 1
     paperPage.value = 1
+    readingPage.value = 1
+    readingItems.value = []
   }
   load()
 }, { immediate: true })
@@ -260,6 +299,25 @@ watch([groupId, memberPage, paperPage], ([id], previous) => {
           </div>
           <el-pagination v-if="memberTotal > 20" v-model:current-page="memberPage" :total="memberTotal" :page-size="20" layout="prev, pager, next" />
         </el-tab-pane>
+        <el-tab-pane label="阅读清单" name="reading" lazy>
+          <div v-if="readingLoading" class="empty">正在加载阅读清单…</div>
+          <div v-else-if="readingError" class="error" role="alert">{{ readingError }} <button class="button" @click="loadReadingList">重试</button></div>
+          <p v-else-if="!readingItems.length" class="empty">还没有阅读清单。</p>
+          <template v-else>
+            <div v-for="item in readingItems" :key="item.paperId" class="reading-card">
+              <RouterLink class="group-link" :to="{ name: 'paper', params: { paperId: item.paperId }, query: { groupId } }">
+                <strong>{{ item.title }}</strong>
+              </RouterLink>
+              <div class="reading-members">
+                <div v-for="member in item.members" :key="member.userId" class="reading-member">
+                  <span class="reading-name">{{ member.displayName }}</span>
+                  <span class="muted">{{ memberProgress(member) }}</span>
+                </div>
+              </div>
+            </div>
+            <el-pagination v-if="readingTotal > 20" v-model:current-page="readingPage" :total="readingTotal" :page-size="20" layout="prev, pager, next" />
+          </template>
+        </el-tab-pane>
       </el-tabs>
     </section>
 
@@ -329,6 +387,11 @@ watch([groupId, memberPage, paperPage], ([id], previous) => {
 .line:last-child { border: 0; }
 .line small { display: block; margin-top: 5px; }
 .group-link:hover { color: var(--accent); text-decoration: underline; }
+.reading-card { padding: 14px 2px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.reading-card:last-child { border: 0; }
+.reading-members { display: grid; gap: 6px; margin-top: 9px; }
+.reading-member { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.reading-name { font-weight: 600; }
 .toolbar { display: flex; justify-content: flex-end; padding-bottom: 8px; }
 .owned-query { flex: 1; min-width: 140px; }
 .el-pagination { margin-top: 10px; }

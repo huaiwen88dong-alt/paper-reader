@@ -11,6 +11,7 @@ const headingId = useId()
 const inlineFields = ref(null)
 const title = ref('')
 const content = ref('')
+const type = ref('INSIGHT')
 const pending = ref(false)
 const error = ref('')
 
@@ -24,6 +25,7 @@ watch(() => props.draft, async (draft) => {
   if (!draft) return
   title.value = draft.title || ''
   content.value = draft.content || ''
+  type.value = draft.type || 'INSIGHT'
   error.value = ''
   if (props.inline) {
     await nextTick()
@@ -45,7 +47,7 @@ async function submit() {
   error.value = ''
   const draft = props.draft
   try {
-    const note = await saveNote(draft, { title: title.value.trim() || (draft.id ? '' : null), content: content.value.trim() })
+    const note = await saveNote({ ...draft, type: type.value }, { title: title.value.trim() || (draft.id ? '' : null), content: content.value.trim() })
     emit('saved', note, draft)
     if (props.draft === draft) emit('close')
   } catch (failure) {
@@ -66,7 +68,7 @@ async function submit() {
         <h3 :id="headingId">{{ heading }}</h3>
       </div>
       <NoteEditorFields
-        ref="inlineFields" v-model:title="title" v-model:content="content"
+        ref="inlineFields" v-model:title="title" v-model:content="content" v-model:type="type"
         :draft="draft" :pending="pending" :error="error" inline
       />
       <div class="editor-actions">
@@ -83,7 +85,7 @@ async function submit() {
     @update:model-value="onDialogChange"
   >
     <form :id="formId" class="form-stack" @submit.prevent="submit">
-      <NoteEditorFields v-model:title="title" v-model:content="content" :draft="draft" :pending="pending" :error="error" />
+      <NoteEditorFields v-model:title="title" v-model:content="content" v-model:type="type" :draft="draft" :pending="pending" :error="error" />
     </form>
     <template #footer>
       <button class="button" type="button" :disabled="pending" @click="emit('close')">取消</button>

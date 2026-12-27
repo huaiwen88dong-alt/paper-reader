@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowDown, ArrowLeft, Check, Download, Expand, Fold, MagicStick, Notebook, QuestionFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, Check, Collection, Download, EditPen, Expand, Fold, MagicStick, Notebook, QuestionFilled } from '@element-plus/icons-vue'
 import { ElSplitter, ElSplitterPanel } from 'element-plus'
 import { mockEnabled, session } from '../api/client'
 import { retryStage } from '../api/papers'
@@ -13,8 +13,11 @@ import { rememberPrivateRecord } from '../privateRecords'
 import { recordPaperOpened } from '../readingHistory'
 import PdfViewer from '../components/PdfViewer.vue'
 import AssistantPanel from '../components/AssistantPanel.vue'
+import AnnotationsPanel from '../components/AnnotationsPanel.vue'
+import ConversationBar from '../components/ConversationBar.vue'
 import NotesPanel from '../components/NotesPanel.vue'
 import QuestionsPanel from '../components/QuestionsPanel.vue'
+import TermsPanel from '../components/TermsPanel.vue'
 
 const route = useRoute()
 const paperId = route.params.paperId
@@ -39,6 +42,8 @@ const noteDraft = ref(null)
 const retrying = ref(false)
 const retryError = ref('')
 const explainRequest = ref(null)
+const annotationSelection = ref(null)
+const conversationId = ref('')
 const progressStatusOptions = [
   { value: 'UNREAD', label: '未读' },
   { value: 'READING', label: '阅读中' },
@@ -212,6 +217,12 @@ function explainSelection(payload) {
   mobilePanel.value = 'tools'
 }
 
+function annotationFromSelection(payload) {
+  annotationSelection.value = payload
+  tab.value = 'annotations'
+  mobilePanel.value = 'tools'
+}
+
 async function exportRecords() {
   if (exporting.value || !paper.value) return
   exporting.value = true
@@ -307,7 +318,7 @@ onBeforeUnmount(flushProgress)
 
       <ElSplitter class="reader-splitter" lazy>
         <ElSplitterPanel class="pdf-pane" min="40%">
-          <PdfViewer ref="viewer" :paper-id="paperId" :zoom="zoom" @ready="openPdf" @page-change="currentPage = $event" @outline-change="outline = $event" @note-selection="noteFromSelection" @selection-explain="explainSelection" />
+          <PdfViewer ref="viewer" :paper-id="paperId" :zoom="zoom" @ready="openPdf" @page-change="currentPage = $event" @outline-change="outline = $event" @note-selection="noteFromSelection" @selection-explain="explainSelection" @annotation-selection="annotationFromSelection" />
         </ElSplitterPanel>
         <ElSplitterPanel class="tools-pane" size="34%" min="28%">
           <aside class="tools surface" :class="{ 'mobile-visible': mobilePanel === 'tools' }" aria-label="阅读辅助">
@@ -316,14 +327,29 @@ onBeforeUnmount(flushProgress)
                 <template #label>
                   <span class="tab-label"><MagicStick /> AI 助手</span>
                 </template>
-                <p v-if="!aiReady" class="muted">解析和索引完成后可使用 AI 助手。</p>
-                <AssistantPanel :paper-id="paperId" :ready="aiReady" :page-no="currentPage" :selection-request="explainRequest" @citation="followCitation" @conversation="rememberConversation" @selection-consumed="explainRequest = null" />
+                <div class="assistant-pane">
+                  <ConversationBar v-model="conversationId" :paper-id="paperId" />
+                  <p v-if="!aiReady" class="muted assistant-notice">解析和索引完成后可使用 AI 助手。</p>
+                  <AssistantPanel :paper-id="paperId" :conversation-id="conversationId" :ready="aiReady" :page-no="currentPage" :selection-request="explainRequest" @citation="followCitation" @conversation="rememberConversation" @selection-consumed="explainRequest = null" />
+                </div>
               </el-tab-pane>
               <el-tab-pane name="notes" lazy>
                 <template #label>
                   <span class="tab-label"><Notebook /> 笔记</span>
                 </template>
                 <NotesPanel :paper-id="paperId" :current-page="paper.pageCount ? currentPage : 0" :incoming-draft="noteDraft" @page="followCitation" @draft-consumed="noteDraft = null" />
+              </el-tab-pane>
+              <el-tab-pane name="annotations" lazy>
+                <template #label>
+                  <span class="tab-label"><EditPen /> 批注</span>
+                </template>
+                <AnnotationsPanel :paper-id="paperId" :current-page="paper.pageCount ? currentPage : 0" :incoming-selection="annotationSelection" @page="followCitation" @selection-consumed="annotationSelection = null" />
+              </el-tab-pane>
+              <el-tab-pane name="terms" lazy>
+                <template #label>
+                  <span class="tab-label"><Collection /> 术语</span>
+                </template>
+                <TermsPanel :paper-id="paperId" />
               </el-tab-pane>
               <el-tab-pane name="questions" lazy>
                 <template #label>
@@ -380,6 +406,9 @@ onBeforeUnmount(flushProgress)
 .reader-tabs :deep(.el-tabs__content), .reader-tabs :deep(.el-tab-pane) { height: 100%; min-height: 0; }
 .reader-tabs :deep(.el-tabs__item) { height: 52px; }
 .tab-label { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.assistant-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.assistant-pane :deep(.assistant) { flex: 1 1 auto; min-height: 0; height: auto; }
+.assistant-notice { margin: 8px 12px; font-size: 13px; }
 .mobile-button { display: none; }
 @media (max-width: 915px) {
   .reader-grid, .reader-grid.outline-closed { grid-template-columns: minmax(0, 1fr); }

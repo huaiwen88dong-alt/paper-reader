@@ -4,7 +4,13 @@ import { ref } from 'vue'
 defineProps({ draft: Object, pending: Boolean, error: String, inline: Boolean })
 const title = defineModel('title', { type: String })
 const content = defineModel('content', { type: String })
+const type = defineModel('type', { type: String })
 const titleInput = ref(null)
+const typeOptions = [
+  { value: 'INSIGHT', label: '个人思考' },
+  { value: 'GENERAL', label: '普通笔记' },
+  { value: 'READING_CARD', label: '阅读卡片' },
+]
 
 function focusTitle() {
   titleInput.value?.focus({ preventScroll: true })
@@ -19,6 +25,12 @@ defineExpose({ focusTitle })
     <blockquote v-if="draft?.location?.kind === 'thought'" class="note-source">{{ draft.location.excerpt }}</blockquote>
     <label class="field">
       标题<input ref="titleInput" v-model="title" maxlength="200" :readonly="pending" />
+    </label>
+    <label class="field">
+      类型
+      <select v-model="type" :disabled="pending" class="type-select">
+        <option v-for="option in typeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+      </select>
     </label>
     <label class="field editor-content">
       内容<textarea v-model="content" required maxlength="10000" :readonly="pending" />

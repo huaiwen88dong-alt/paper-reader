@@ -11,7 +11,7 @@ import CollectionPage from '../components/CollectionPage.vue'
 import NoteEditor from '../components/NoteEditor.vue'
 
 const route = useRoute()
-const filters = ['全部类型', '阅读摘录', '个人思考', 'AI 总结']
+const filters = ['全部类型', '阅读摘录', '个人思考', 'AI 总结', '阅读卡片']
 const filter = ref(filters[0])
 const query = ref('')
 const groups = ref([])
