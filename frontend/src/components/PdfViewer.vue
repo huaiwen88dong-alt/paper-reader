@@ -7,7 +7,7 @@ import { paperFile } from '../api/papers'
 import { loadPdfDocument } from '../pdf'
 
 const props = defineProps({ paperId: { type: String, required: true }, zoom: String })
-const emit = defineEmits(['ready', 'page-change', 'outline-change', 'note-selection'])
+const emit = defineEmits(['ready', 'page-change', 'outline-change', 'note-selection', 'selection-explain'])
 
 const container = ref(null)
 const pages = ref(null)
@@ -94,6 +94,12 @@ function readSelection() {
 function useSelection(kind) {
   if (!selected.value) return
   emit('note-selection', { ...selected.value, kind })
+  window.getSelection()?.removeAllRanges()
+}
+
+function explainSelection(mode) {
+  if (!selected.value) return
+  emit('selection-explain', { mode, pageNo: selected.value.pageNo, excerpt: selected.value.excerpt })
   window.getSelection()?.removeAllRanges()
 }
 
@@ -238,6 +244,8 @@ onBeforeUnmount(() => {
     <div v-if="selected" class="selection-actions" @pointerdown.prevent>
       <button class="button" type="button" @click="useSelection('excerpt')">添加摘录</button>
       <button class="button" type="button" @click="useSelection('thought')">记录思考</button>
+      <button class="button" type="button" @click="explainSelection('EXPLAIN')">解释</button>
+      <button class="button" type="button" @click="explainSelection('TRANSLATE')">翻译</button>
     </div>
     <div v-if="loading" class="pdf-state" role="status">正在打开 PDF…</div>
     <div v-else-if="error" class="pdf-state">

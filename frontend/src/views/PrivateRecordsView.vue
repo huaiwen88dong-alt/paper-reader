@@ -1,15 +1,18 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, ArrowRight, Download } from '@element-plus/icons-vue'
 import AssistantPanel from '../components/AssistantPanel.vue'
 import NotesPanel from '../components/NotesPanel.vue'
+import QuestionsPanel from '../components/QuestionsPanel.vue'
 import { privateRecordLinks } from '../privateRecords'
 import { recentPaperIds } from '../readingHistory'
 import { listConversations } from '../api/ai'
 import { loadPages } from '../api/notes'
+import { exportReading } from '../api/export'
 
 const paperId = useRoute().params.paperId
+const router = useRouter()
 const tab = ref('notes')
 const records = ref(new Map(privateRecordLinks().map((record) => [record.paperId, record])))
 for (const id of recentPaperIds()) {
@@ -18,6 +21,25 @@ for (const id of recentPaperIds()) {
 const selected = computed(() => records.value.get(paperId))
 const loading = ref(true)
 const error = ref('')
+const exporting = ref(false)
+const exportError = ref('')
+
+async function exportRecords() {
+  if (exporting.value || !paperId) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    await exportReading(paperId, selected.value?.title)
+  } catch (failure) {
+    exportError.value = failure.message
+  } finally {
+    exporting.value = false
+  }
+}
+
+function openQuestionPage(target) {
+  router.push({ name: 'reader', params: { paperId }, query: { page: target.pageNo } })
+}
 
 async function loadRecords() {
   loading.value = true
@@ -47,6 +69,10 @@ onMounted(loadRecords)
 
     <p v-if="loading" class="muted" role="status">正在读取私人历史…</p>
     <p v-if="error" class="error" role="alert">{{ error }} <button class="button" @click="loadRecords">重试</button></p>
+    <div v-if="paperId && !loading" class="records-actions">
+      <button class="button" type="button" :disabled="exporting" @click="exportRecords"><Download /> {{ exporting ? '导出中…' : '导出个人记录' }}</button>
+      <p v-if="exportError" class="error" role="alert">{{ exportError }}</p>
+    </div>
     <section v-if="paperId && !loading" class="surface saved-records" aria-label="私人记录">
       <el-tabs v-model="tab" class="records-tabs">
         <el-tab-pane label="笔记" name="notes">
@@ -54,6 +80,9 @@ onMounted(loadRecords)
         </el-tab-pane>
         <el-tab-pane label="历史问答" name="conversation" lazy>
           <AssistantPanel :paper-id="paperId" :saved-conversation-id="selected?.conversationId" read-only />
+        </el-tab-pane>
+        <el-tab-pane label="待解决问题" name="questions" lazy>
+          <QuestionsPanel :paper-id="paperId" @page="openQuestionPage" />
         </el-tab-pane>
       </el-tabs>
     </section>
@@ -75,6 +104,8 @@ h1 { margin: 18px 0; font: 700 clamp(24px, 4vw, 40px)/1.25 Georgia, var(--displa
 .record-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; overflow-wrap: anywhere; }
 .record-link:hover { color: var(--accent); }
 .saved-records { max-width: 780px; padding: 0 12px; }
+.records-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.records-actions .error { margin: 0; }
 .records-tabs { display: flex; flex-direction: column; height: clamp(320px, 65dvh, 680px); }
 .records-tabs :deep(.el-tabs__header) { flex: none; margin: 0; padding: 0 14px; }
 .records-tabs :deep(.el-tabs__content), .records-tabs :deep(.el-tab-pane) { min-height: 0; height: 100%; }

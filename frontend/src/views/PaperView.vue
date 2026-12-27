@@ -1,9 +1,10 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Download, Reading } from '@element-plus/icons-vue'
+import { ArrowLeft, Download, Reading, Star, StarFilled } from '@element-plus/icons-vue'
 import { session } from '../api/client'
 import { deletePaper, paperFile, retryStage, savePdf } from '../api/papers'
+import { getPreference, savePreference } from '../api/preferences'
 import { usePaper } from '../api/usePaper'
 import { statusText } from '../format'
 import PaperDiscussion from '../components/PaperDiscussion.vue'
@@ -20,6 +21,68 @@ const indexLabel = computed(() => statusText[paper.value.indexStatus])
 const actionError = ref('')
 const pending = ref(false)
 const editOpen = ref(false)
+const preference = ref({ favorite: false, tags: [] })
+const preferenceLoading = ref(false)
+const preferenceError = ref('')
+const preferenceSaving = ref(false)
+const tagInput = ref('')
+
+async function loadPreference() {
+  if (!paper.value) return
+  preferenceLoading.value = true
+  preferenceError.value = ''
+  try {
+    preference.value = await getPreference(id)
+  } catch (failure) {
+    preferenceError.value = failure.message
+  } finally {
+    preferenceLoading.value = false
+  }
+}
+
+async function persistPreference(next) {
+  if (preferenceSaving.value) return false
+  preferenceSaving.value = true
+  preferenceError.value = ''
+  try {
+    preference.value = await savePreference(id, next)
+    return true
+  } catch (failure) {
+    preferenceError.value = failure.message
+    return false
+  } finally {
+    preferenceSaving.value = false
+  }
+}
+
+function toggleFavorite() {
+  persistPreference({ favorite: !preference.value.favorite, tags: preference.value.tags })
+}
+
+async function addTag() {
+  const tag = tagInput.value.trim()
+  if (!tag) return
+  if (tag.length > 30) {
+    preferenceError.value = '标签不能超过 30 个字符。'
+    return
+  }
+  if (preference.value.tags.includes(tag)) {
+    tagInput.value = ''
+    return
+  }
+  if (preference.value.tags.length >= 10) {
+    preferenceError.value = '最多添加 10 个标签。'
+    return
+  }
+  const saved = await persistPreference({ favorite: preference.value.favorite, tags: [...preference.value.tags, tag] })
+  if (saved) tagInput.value = ''
+}
+
+function removeTag(tag) {
+  persistPreference({ favorite: preference.value.favorite, tags: preference.value.tags.filter((item) => item !== tag) })
+}
+
+watch(paper, (value) => { if (value) loadPreference() })
 
 async function downloadPaper() {
   if (pending.value) return
@@ -111,6 +174,26 @@ async function retryProcessing(stage) {
             <dd>{{ paper.pageCount }}</dd>
           </div>
         </dl>
+        <section class="preference" aria-label="收藏与标签">
+          <div class="preference-row">
+            <button class="favorite-button" type="button" :disabled="preferenceSaving" :aria-pressed="preference.favorite" @click="toggleFavorite">
+              <StarFilled v-if="preference.favorite" aria-hidden="true" />
+              <Star v-else aria-hidden="true" />
+              <span>{{ preference.favorite ? '已收藏' : '收藏' }}</span>
+            </button>
+            <div class="tags">
+              <span v-for="tag in preference.tags" :key="tag" class="tag">
+                {{ tag }}
+                <button type="button" class="tag-remove" :aria-label="'移除标签 ' + tag" :disabled="preferenceSaving" @click="removeTag(tag)">×</button>
+              </span>
+              <form class="tag-form" @submit.prevent="addTag">
+                <input v-model="tagInput" maxlength="30" placeholder="添加标签后回车" :disabled="preferenceSaving || preference.tags.length >= 10" aria-label="添加标签" />
+              </form>
+            </div>
+          </div>
+          <p v-if="preferenceError" class="error" role="alert">{{ preferenceError }}</p>
+          <p v-if="preferenceLoading" class="muted preference-loading" role="status">正在读取收藏与标签…</p>
+        </section>
         <p v-if="error || paper.parseError || paper.indexError" class="error" role="alert">{{ error || paper.parseError || paper.indexError }}</p>
         <p v-if="statusError" class="error" role="alert">
           {{ statusError }} <button class="button" :disabled="checkingStatus" @click="refreshStatus">重新检查状态</button>
@@ -141,4 +224,17 @@ dt { font-weight: 650; }
 dd { margin: 0; color: var(--muted); }
 dd .button { min-height: 28px; padding: 3px 7px; margin-left: 3px; }
 .detail .error { margin: 14px 0; }
+.preference { margin: 4px 0 17px; }
+.preference-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.favorite-button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px 13px; border: 1px solid #dcc9b2; border-radius: 999px; background: #fff; color: #6f4e30; font-weight: 600; }
+.favorite-button:hover:not(:disabled) { background: #f6ecdf; }
+.favorite-button[aria-pressed='true'] { background: #f6e7cd; color: #9a6a1f; }
+.favorite-button svg { font-size: 16px; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.tag { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; background: #f1e6d8; color: #5c432c; font-size: 13px; }
+.tag-remove { display: inline-grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%; background: #d9c4a9; color: #4d3823; font-size: 12px; line-height: 1; }
+.tag-remove:hover:not(:disabled) { background: #c3a787; }
+.tag-form input { width: 150px; padding: 5px 10px; border: 1px solid #ded4c8; border-radius: 999px; background: #fff; color: var(--ink); font-size: 13px; }
+.tag-form input:focus { border-color: #a47b59; outline: none; box-shadow: 0 0 0 3px #a47b591b; }
+.preference-loading { margin: 8px 0 0; font-size: 13px; }
 </style>

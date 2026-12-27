@@ -1,9 +1,10 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, Document, Upload } from '@element-plus/icons-vue'
+import { ArrowRight, Document, Star, StarFilled, Upload } from '@element-plus/icons-vue'
 import { mockEnabled, session } from '../api/client'
 import { getPaper, listPapers } from '../api/papers'
+import { getPreference } from '../api/preferences'
 import { formatDate } from '../format'
 import { recentPaperIds } from '../readingHistory'
 import CollectionPage from '../components/CollectionPage.vue'
@@ -24,8 +25,28 @@ const recentLoading = ref(true)
 const loading = ref(true)
 const error = ref('')
 const uploadOpen = ref(false)
+const preferences = reactive(new Map())
+const favoritesOnly = ref(false)
 let timer
 let requestNumber = 0
+
+const visiblePapers = computed(() => {
+  if (!favoritesOnly.value) return papers.value
+  return papers.value.filter((paper) => preferences.get(paper.id)?.favorite)
+})
+
+function isFavorite(paper) {
+  return Boolean(preferences.get(paper.id)?.favorite)
+}
+
+async function loadPreferences(items, request) {
+  if (!items.length) return
+  const results = await Promise.allSettled(items.map((paper) => getPreference(paper.id)))
+  if (request !== requestNumber) return
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') preferences.set(items[index].id, result.value)
+  })
+}
 
 async function load() {
   const currentRequest = ++requestNumber
@@ -36,6 +57,7 @@ async function load() {
     if (currentRequest !== requestNumber) return
     papers.value = result.items
     total.value = result.total
+    loadPreferences(result.items, currentRequest)
   } catch (failure) {
     if (currentRequest === requestNumber) error.value = failure.message
   } finally {
@@ -157,10 +179,16 @@ onBeforeUnmount(() => {
           <h2 id="papers-heading">
             全部论文 <small v-if="!error && !loading">{{ total }} 篇</small>
           </h2>
-          <select v-model="scope" class="input scope" aria-label="论文范围">
-            <option value="all">全部可读</option>
-            <option value="owned">我上传的</option>
-          </select>
+          <div class="heading-controls">
+            <select v-model="scope" class="input scope" aria-label="论文范围">
+              <option value="all">全部可读</option>
+              <option value="owned">我上传的</option>
+            </select>
+            <button class="favorites-toggle" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">
+              <StarFilled v-if="favoritesOnly" aria-hidden="true" /><Star v-else aria-hidden="true" />
+              只看收藏
+            </button>
+          </div>
         </div>
         <div class="paper-list">
           <el-skeleton v-if="loading" class="list-skeleton" :rows="5" animated />
@@ -168,9 +196,10 @@ onBeforeUnmount(() => {
             <p class="error" role="alert">{{ error }}</p>
             <button class="button" @click="load">重试</button>
           </div>
-          <div v-else-if="!papers.length" class="empty">
-            <p>{{ query ? '没有匹配的论文。' : '论文库还没有论文。' }}</p>
+          <div v-else-if="!visiblePapers.length" class="empty">
+            <p>{{ query ? '没有匹配的论文。' : (favoritesOnly ? '还没有收藏的论文。' : '论文库还没有论文。') }}</p>
             <button v-if="query" class="button" @click="query = ''">清空搜索</button>
+            <button v-else-if="favoritesOnly" class="button" @click="favoritesOnly = false">查看全部论文</button>
             <button v-else class="button primary" @click="uploadOpen = true">上传论文</button>
           </div>
           <template v-else>
@@ -185,11 +214,12 @@ onBeforeUnmount(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="paper in papers" :key="paper.id">
+                <tr v-for="paper in visiblePapers" :key="paper.id">
                   <td>
                     <RouterLink class="paper-link" :to="{ name: 'paper', params: { paperId: paper.id } }" :title="paper.title">
                       <span class="paper-icon"><Document /></span>
                       <span class="paper-title">{{ paper.title }}</span>
+                      <StarFilled v-if="isFavorite(paper)" class="paper-favorite" aria-label="已收藏" />
                     </RouterLink>
                   </td>
                   <td class="byline" :title="paper.authors">{{ paper.authors || '—' }}</td>
@@ -243,6 +273,10 @@ onBeforeUnmount(() => {
 .papers-heading { min-height: 37px; flex-wrap: wrap; }
 .scope { width: auto; padding: 6px 8px; background: #fff; color: #615649; font-size: 12px; border-color: var(--line); border-radius: 7px; transition: border-color 160ms ease; }
 .scope:hover { border-color: #cbbcaa; }
+.heading-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.favorites-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #615649; font-size: 12px; transition: border-color 160ms ease, background-color 160ms ease; }
+.favorites-toggle:hover { border-color: #cbbcaa; }
+.favorites-toggle[aria-pressed='true'] { background: #f6e7cd; color: #9a6a1f; border-color: #e3cdab; }
 .paper-list { border: 1px solid var(--line); border-radius: 11px; overflow: hidden; background: #fff; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
 th, td { text-align: left; padding: 0 13px; border-bottom: 1px solid #efede9; }
@@ -262,6 +296,7 @@ td.byline, td.updated { color: var(--muted); font-variant-numeric: tabular-nums;
 .paper-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .paper-link:hover { color: #714e30; }
 .paper-icon { display: grid; place-items: center; width: 26px; height: 28px; background: #f5f1eb; color: var(--accent); border-radius: 5px; flex: none; font-size: 14px; }
+.paper-favorite { color: #c8901c; font-size: 14px; flex: none; margin-left: 2px; }
 .read-link { display: inline-flex; align-items: center; gap: 3px; padding: 5px 1px; color: #795737; white-space: nowrap; font-size: 12px; }
 .read-link svg { transition: transform 160ms ease; }
 .read-link:hover svg, .read-link:focus-visible svg { transform: translateX(2px); }
