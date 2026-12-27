@@ -108,17 +108,6 @@ function noteFromSelection(selection) {
   })
 }
 
-function noteFromAnswer(message) {
-  const source = message.citations[0]
-  openNoteDraft({
-    kind: 'AI 总结',
-    content: message.content,
-    sourceMessageId: message.id,
-    pageNo: source?.pageNo,
-    location: source ? { excerpt: source.excerpt } : null,
-  })
-}
-
 watch(paper, (value) => {
   if (value) rememberPrivateRecord(paperId, value.title)
 })
@@ -224,7 +213,7 @@ function followOutline(item) {
                   <span class="tab-label"><MagicStick /> AI 助手</span>
                 </template>
                 <p v-if="!aiReady" class="muted">解析和索引完成后可使用 AI 助手。</p>
-                <AssistantPanel v-else :paper-id="paperId" :ready="aiReady" :page-no="currentPage" @citation="followCitation" @conversation="rememberConversation" @save-note="noteFromAnswer" />
+                <AssistantPanel :paper-id="paperId" :ready="aiReady" :page-no="currentPage" @citation="followCitation" @conversation="rememberConversation" />
               </el-tab-pane>
               <el-tab-pane name="notes" lazy>
                 <template #label>

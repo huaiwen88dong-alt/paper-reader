@@ -1,4 +1,23 @@
-# D 组数据库交接
+# 数据库与 RAG 部署交接
+
+## 完整 RAG 环境
+
+在既有 Java/MySQL 环境上，先运行 `python deploy/setup-rag.py` 下载固定的本地多语言 E5 模型和 Qdrant 1.14.1，约 500 MB。再运行 `python deploy/configure-ai.py` 隐藏输入 DeepSeek 密钥。当前电脑已经完成这两步，无需重输密钥。
+
+运行 `python deploy/local.py --build` 启动 MySQL 13306、Qdrant 6333/6334 和 Java 8080，均绑定本机。另在 frontend 执行 `npm ci`、`npm run dev -- --host 127.0.0.1`，浏览器打开 5173。按 Ctrl+C 停止对应终端。服务不会覆盖已有数据库；端口被占用时拒绝重复启动。
+
+导入用户授权资料：
+
+```powershell
+python deploy/prepare-corpus.py "D:\Desktop\生化计算机\生物饵料文献"
+python deploy/demo.py
+python deploy/verify-rag.py
+python deploy/evaluate-rag.py
+```
+
+prepare-corpus 仅复制已核实的 5 篇文献，保留全部原件，并校验哈希。demo 创建独立演示账号、上传并执行真实问答。演示账号本机凭证在 `%LOCALAPPDATA%\PaperReaderDev\demo-account-v2.json`；普通使用可自行注册账号。verify-rag 创建自己的验收账号和副本，测试私人历史、撤回、向量丢失恢复及删除。evaluate-rag 会产生模型调用费用，固定 25 个检索词转换及两组各 25 次问答；报告包含原文片段，仅留本机。
+
+ai.json、app.json、admin.cnf、demo-account*.json 和 evaluation-*.json 都在仓库外，禁止分享/提交。删除 Qdrant 数据后，启动会将失配论文标 FAILED；点击重试索引可从 MySQL 原文重建。备份必须同时保存 MySQL、PDF 与固定模型配置；恢复后检查双 READY。具体实现、质量指标和边界见 [RAG 交接](../docs/05_RAG实施与验收.md)。
 
 ## Windows 长期本地开发（推荐）
 
@@ -52,7 +71,7 @@ WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history';
 
 - B 可直接走 `/api/v1` 注册、登录、上传、笔记、建组和发布。无预置账号。私人笔记按用户过滤，引用来源须为本人同论文的助手消息。复合外键校验评论和反馈有发布记录，成员身份、活跃发布、回复归属仍由服务校验。
 - 删除由 B 的 PaperLifecycleService 协调。历史发布（含撤回）、笔记或会话任一存在均应返回 409。外键 RESTRICT 防止级联误删。C 接入后需先阻止新任务并等待在途任务退出，按论文清向量，再复查关联、事务删除切片、页面和论文，提交后清 PDF。清向量失败保留 MySQL 原文，文件清理失败查 paperFileCleanupFailed 日志。
-- 目前无 C 的 PaperProcessing 实现，上传停在 PENDING。未验证向量、在途任务、解析重试和外部文件清理失败补偿。F08 已完成真实 HTTP 联调，问答引用仅测存储层和转存权限。P1 未建表。
+- AI_ENABLED=true 时 IndexService 负责解析和向量处理。业务库迁移仍为 V1–V3；P1 未建表。原 verify.py 的 fixture 只验证存储约束，真实 RAG 另用本页新增脚本验证。
 
 ## 复现联调
 

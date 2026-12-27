@@ -1,0 +1,33 @@
+package com.paperreader.ai;
+
+import com.paperreader.ai.AiData.*;
+import com.paperreader.ai.rag.RagService;
+import com.paperreader.common.page.PageResult;
+import com.paperreader.common.response.ApiResponse;
+import com.paperreader.common.web.RequestIdFilter;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1")
+@ConditionalOnProperty(name="app.ai.enabled",havingValue="true")
+public class AiController {
+    private final RagService rag;
+    public AiController(RagService rag){this.rag=rag;}
+    private <T> ApiResponse<T> ok(T result,HttpServletRequest request){return ApiResponse.success(result,(String)request.getAttribute(RequestIdFilter.ATTRIBUTE));}
+    @GetMapping("/conversations")
+    public ApiResponse<PageResult<Conversation>> conversations(@AuthenticationPrincipal Jwt user,
+            @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest request){return ok(rag.conversations(user.getSubject(),page,pageSize),request);}
+    @PostMapping("/papers/{paperId}/conversation")
+    public ApiResponse<Conversation> conversation(@AuthenticationPrincipal Jwt user,@PathVariable String paperId,HttpServletRequest request){return ok(rag.conversation(user.getSubject(),paperId),request);}
+    @GetMapping("/conversations/{conversationId}/messages")
+    public ApiResponse<PageResult<Message>> history(@AuthenticationPrincipal Jwt user,@PathVariable String conversationId,
+            @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest request){return ok(rag.history(user.getSubject(),conversationId,page,pageSize),request);}
+    @PostMapping("/conversations/{conversationId}/messages")
+    public ResponseEntity<ApiResponse<AskResult>> ask(@AuthenticationPrincipal Jwt user,@PathVariable String conversationId,
+            @RequestBody AskRequest body,HttpServletRequest request){var result=rag.ask(user.getSubject(),conversationId,body);return ResponseEntity.status(result.repeated()?200:201).body(ok(result.value(),request));}
+}

@@ -18,6 +18,8 @@ public class PaperService {
     private final PaperMapper papers;
     private final AuthService auth;
     private final Path root;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<PaperProcessing> processing;
     public PaperService(PaperMapper papers, AuthService auth, @Value("${app.storage.paper-dir}") String directory) {
         this.papers=papers; this.auth=auth; this.root=Path.of(directory).toAbsolutePath().normalize();
     }
@@ -48,13 +50,23 @@ public class PaperService {
                 }
             }
             try (InputStream in=Files.newInputStream(temp)) {
-                if (!Arrays.equals(in.readNBytes(5),new byte[]{37,80,68,70,45})) throw error(415,41501,"PDF文件签名不合法");
+                byte[] header=in.readNBytes(32);
+                int start=0;
+                while(start<header.length && (header[start]==32 || header[start]==9 || header[start]==10 || header[start]==13))start++;
+                if(start+5>header.length || !Arrays.equals(Arrays.copyOfRange(header,start,start+5),new byte[]{37,80,68,70,45}))
+                    throw error(415,41501,"PDF文件签名不合法");
             }
             Files.move(temp,destination);
             var now=LocalDateTime.now(ZoneOffset.UTC);
             papers.insert(new Paper(null,Long.valueOf(userId),title,authors,abstractText,keywords,name,key,size,
                     null,"PENDING",null,"PENDING",null,1,now,now));
             saved=true;
+            Paper stored=papers.findSaved(key,Long.valueOf(userId));
+            PaperProcessing worker=processing==null?null:processing.getIfAvailable();
+            if(worker!=null) {
+                try { worker.enqueue(stored.id(),stored.indexVersion(),true); }
+                catch(RuntimeException failure) { papers.failSubmission(stored.id(),stored.indexVersion(),true); }
+            }
             return PaperResponse.from(papers.findSaved(key,Long.valueOf(userId)));
         } catch (IOException ex) {
             throw error(500,50001,"文件保存失败");

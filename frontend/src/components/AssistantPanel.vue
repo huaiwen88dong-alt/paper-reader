@@ -2,10 +2,10 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { ArrowRight, MagicStick, Reading } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
-import { request } from '../api/client'
+import { ask, listMessages, paperConversation } from '../api/ai'
 
 const props = defineProps({ paperId: String, pageNo: Number, ready: Boolean, readOnly: Boolean, savedConversationId: String })
-const emit = defineEmits(['citation', 'conversation', 'save-note'])
+const emit = defineEmits(['citation', 'conversation'])
 
 const markdown = new MarkdownIt({ html: false }).disable('image')
 markdown.validateLink = (url) => /^https?:\/\//i.test(url)
@@ -23,6 +23,7 @@ const loading = ref(false)
 const older = ref(false)
 const messagesArea = ref(null)
 const failedRequest = ref(null)
+const consent = ref(false)
 const pageSize = 100
 let currentPage = 1
 
@@ -54,14 +55,13 @@ async function loadHistory() {
     if (props.readOnly) {
       conversationId.value = props.savedConversationId
     } else {
-      const conversation = await request('post', '/papers/' + props.paperId + '/conversation')
+      const conversation = await paperConversation(props.paperId)
       conversationId.value = conversation.id
       emit('conversation', conversation.id)
     }
-    const path = '/conversations/' + conversationId.value + '/messages'
-    let history = await request('get', path, { params: { page: 1, pageSize } })
+    let history = await listMessages(conversationId.value, { page: 1, pageSize })
     currentPage = Math.max(1, Math.ceil(history.total / pageSize))
-    if (currentPage > 1) history = await request('get', path, { params: { page: currentPage, pageSize } })
+    if (currentPage > 1) history = await listMessages(conversationId.value, { page: currentPage, pageSize })
     items.value = history.items
     older.value = currentPage > 1
   } catch (failure) {
@@ -76,9 +76,7 @@ async function loadOlder() {
   loading.value = true
   error.value = ''
   try {
-    const result = await request('get', '/conversations/' + conversationId.value + '/messages', {
-      params: { page: currentPage - 1, pageSize },
-    })
+    const result = await listMessages(conversationId.value, { page: currentPage - 1, pageSize })
     items.value = [...result.items, ...items.value]
     currentPage -= 1
     older.value = currentPage > 1
@@ -90,7 +88,8 @@ async function loadOlder() {
 }
 
 async function send(mode, retry = false) {
-  if (pending.value || loading.value || !props.ready || !conversationId.value) return
+  if (pending.value || loading.value || !props.ready || !consent.value || !conversationId.value) return
+  if (!retry && failedRequest.value) return
   if (!retry && mode === 'ASK' && !question.value.trim()) return
 
   const data = retry ? failedRequest.value : { mode, clientRequestId: createRequestId() }
@@ -103,8 +102,10 @@ async function send(mode, retry = false) {
   error.value = ''
   failedRequest.value = null
   try {
-    const result = await request('post', '/conversations/' + conversationId.value + '/messages', { data, timeout: 120000 })
-    items.value.push(result.userMessage, result.assistantMessage)
+    const result = await ask(conversationId.value, data)
+    const messages = new Map(items.value.map((item) => [item.id, item]))
+    for (const item of [result.userMessage, result.assistantMessage]) messages.set(item.id, item)
+    items.value = [...messages.values()]
   } catch (failure) {
     failedRequest.value = data
     error.value = failure.message
@@ -122,7 +123,7 @@ onMounted(loadHistory)
     <div ref="messagesArea" class="messages">
       <button v-if="older" class="button" :disabled="loading" @click="loadOlder">加载更早的消息</button>
       <div v-if="loading && !items.length" class="empty">正在加载对话…</div>
-      <p v-else-if="readOnly && !error && !items.length" class="empty">{{ savedConversationId ? '这篇论文还没有问答记录。' : '此浏览器没有记录这篇论文的会话。' }}</p>
+      <p v-else-if="readOnly && !error && !items.length" class="empty">这篇论文还没有问答记录。</p>
       <div v-else-if="!error && !items.length" class="empty start">
         <span class="assistant-mark"><MagicStick /></span>
         <h3>问问这篇论文</h3>
@@ -147,7 +148,6 @@ onMounted(loadHistory)
               <small>{{ item.excerpt }}</small>
             </button>
           </template>
-          <button v-if="!readOnly" type="button" class="button answer-note" @click="$emit('save-note', message)">保存为笔记</button>
         </template>
       </article>
       <p v-if="pending" class="muted waiting" role="status">正在生成回答…</p>
@@ -159,10 +159,11 @@ onMounted(loadHistory)
       </div>
     </div>
     <form v-if="!readOnly" class="question-form" @submit.prevent="send('ASK')">
-      <textarea v-model="question" class="input" aria-label="输入论文问题" placeholder="围绕这篇论文提问…" maxlength="4000" :disabled="!ready || pending" />
+      <label class="consent"><input v-model="consent" type="checkbox" :disabled="pending" />我有权处理本文，并同意将检索片段和本次对话发送至配置的 AI 服务。</label>
+      <textarea v-model="question" class="input" aria-label="输入论文问题" placeholder="围绕这篇论文提问…" maxlength="4000" :disabled="!ready || pending || Boolean(failedRequest)" />
       <div class="button-row">
-        <button class="button" type="button" :disabled="!ready || pending || loading || !conversationId" @click="send('OVERVIEW')">生成概览</button>
-        <button class="button primary" type="submit" :disabled="!ready || pending || loading || !conversationId || !question.trim()">发送</button>
+        <button class="button" type="button" :disabled="!ready || !consent || pending || loading || !conversationId || Boolean(failedRequest)" @click="send('OVERVIEW')">生成概览</button>
+        <button class="button primary" type="submit" :disabled="!ready || !consent || pending || loading || !conversationId || !question.trim() || Boolean(failedRequest)">发送</button>
       </div>
     </form>
   </div>
@@ -186,7 +187,7 @@ onMounted(loadHistory)
 .citation:not(.saved-citation):hover { background: #f2e4d3; }
 .citation span { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; }
 .citation-arrow { margin-left: auto; }
-.answer-note { min-height: 27px; margin-top: 9px; padding: 4px 8px; font-size: 12px; }
+.consent { display: block; margin-bottom: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .citation small { font: italic 14px/1.4 Georgia, serif; }
 .evidence, .waiting { font-size: 13px; }
 .question-form { border-top: 1px solid var(--line); padding: 12px; }

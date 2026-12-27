@@ -1,19 +1,43 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import AssistantPanel from '../components/AssistantPanel.vue'
 import NotesPanel from '../components/NotesPanel.vue'
 import { privateRecordLinks } from '../privateRecords'
 import { recentPaperIds } from '../readingHistory'
+import { listConversations } from '../api/ai'
+import { loadPages } from '../api/notes'
 
 const paperId = useRoute().params.paperId
 const tab = ref('notes')
-const records = new Map(privateRecordLinks().map((record) => [record.paperId, record]))
+const records = ref(new Map(privateRecordLinks().map((record) => [record.paperId, record])))
 for (const id of recentPaperIds()) {
-  if (!records.has(id)) records.set(id, { paperId: id, title: '论文 #' + id })
+  if (!records.value.has(id)) records.value.set(id, { paperId: id, title: '论文 #' + id })
 }
-const selected = records.get(paperId)
+const selected = computed(() => records.value.get(paperId))
+const loading = ref(true)
+const error = ref('')
+
+async function loadRecords() {
+  loading.value = true
+  error.value = ''
+  try {
+    const conversations = await loadPages(listConversations)
+    for (const item of conversations) {
+      const previous = records.value.get(item.paperId)
+      records.value.set(item.paperId, {
+        paperId: item.paperId, title: previous?.title || '论文 #' + item.paperId,
+        conversationId: item.id,
+      })
+    }
+  } catch (failure) {
+    error.value = failure.message
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(loadRecords)
 </script>
 
 <template>
@@ -21,7 +45,9 @@ const selected = records.get(paperId)
     <RouterLink class="button" :to="{ name: paperId ? 'records' : 'notes' }"><ArrowLeft /> {{ paperId ? '全部私人记录' : '返回我的笔记' }}</RouterLink>
     <h1>{{ paperId ? selected?.title || '论文 #' + paperId : '私人记录' }}</h1>
 
-    <section v-if="paperId" class="surface saved-records" aria-label="私人记录">
+    <p v-if="loading" class="muted" role="status">正在读取私人历史…</p>
+    <p v-if="error" class="error" role="alert">{{ error }} <button class="button" @click="loadRecords">重试</button></p>
+    <section v-if="paperId && !loading" class="surface saved-records" aria-label="私人记录">
       <el-tabs v-model="tab" class="records-tabs">
         <el-tab-pane label="笔记" name="notes">
           <NotesPanel :paper-id="paperId" read-only />
@@ -31,14 +57,14 @@ const selected = records.get(paperId)
         </el-tab-pane>
       </el-tabs>
     </section>
-    <ul v-else-if="records.size" class="record-list">
+    <ul v-else-if="!paperId && records.size" class="record-list">
       <li v-for="record in records.values()" :key="record.paperId">
         <RouterLink class="record-link surface" :to="{ name: 'records', params: { paperId: record.paperId } }">
           <span>{{ record.title }}</span><ArrowRight aria-hidden="true" />
         </RouterLink>
       </li>
     </ul>
-    <p v-else class="muted">在此浏览器打开过的论文会出现在这里，你可以查看自己保存的笔记和问答。</p>
+    <p v-else-if="!loading && !error" class="muted">还没有私人记录。保存笔记或开始论文问答后，可在这里找到记录。</p>
   </div>
 </template>
 

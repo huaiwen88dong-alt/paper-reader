@@ -20,6 +20,22 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 app:
+  ai:
+    enabled: ${AI_ENABLED:false}
+    base-url: ${AI_BASE_URL:https://api.deepseek.com}
+    api-key: ${AI_API_KEY:}
+    chat-model: ${AI_CHAT_MODEL:deepseek-flash}
+    embedding-model-path: ${AI_EMBEDDING_MODEL_PATH:}
+    tokenizer-path: ${AI_TOKENIZER_PATH:}
+    qdrant-host: ${QDRANT_HOST:127.0.0.1}
+    qdrant-port: ${QDRANT_PORT:6334}
+    qdrant-tls: ${QDRANT_TLS:false}
+    qdrant-key: ${QDRANT_API_KEY:}
+    collection: ${QDRANT_COLLECTION:paper_chunks_v1}
+    chunk-tokens: 600
+    chunk-overlap: 75
+    top-k: 5
+    context-tokens: 12000
   storage:
     paper-dir: ${PAPER_STORAGE_DIR:storage/papers}
   jwt:

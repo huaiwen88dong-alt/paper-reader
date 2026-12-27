@@ -210,6 +210,10 @@ export async function mockRequest(config) {
     return note
   }
 
+  if (resource === 'conversations' && !id && method === 'get') {
+    return page(conversations.filter((item) => item.userId === user.id).map((item) => item.dto), params)
+  }
+
   if (resource === 'conversations' && action === 'messages') {
     const conversation = find(conversations, (item) => item.id === id && item.userId === user.id)
     if (method === 'get') return page(conversation.messages, params)

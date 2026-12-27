@@ -12,4 +12,24 @@
 
 ## 本地启动
 
-后端已实现注册登录、论文上传与读取、私人笔记、课题组、评论与阅读反馈。Windows 在仓库根目录运行 `python deploy/local.py --build` 即可构建并启动独立开发库和后端。手动接入已有服务时请按 [数据库建库、启动与验收说明](deploy/README.md) 创建 MySQL 空库并配置环境变量，启动后 Flyway 自动建立 13 张业务表。接口说明见 [后端 README](backend/README.md)。解析与向量索引仍待 C 接入。
+P0 已接入注册登录、PDF 阅读、Java 解析与 RAG 问答、概览、私人笔记、课题组、评论及反馈。数据库仍使用原 V1–V3 的 13 张表。真实问答由 DeepSeek 提供，Embedding 在本机运行，Qdrant 仅监听本机。
+
+Windows 首次使用：
+
+```powershell
+python deploy/setup-rag.py
+python deploy/configure-ai.py
+python deploy/local.py --build
+```
+
+当前电脑已配置本地模型和密钥，可直接运行最后一条。另开终端启动前端：
+
+```powershell
+cd frontend
+npm ci
+npm run dev -- --host 127.0.0.1
+```
+
+打开 http://127.0.0.1:5173 注册登录。不要设置 `VITE_USE_MOCK=true`。上传有权处理的文本层 PDF，等解析和索引均 READY 后进入 AI 助手。问答前确认外发授权；只有检索片段、问题及必要的成功历史会发送到配置的聊天服务。
+
+启动、导入资料及验证见 [部署说明](deploy/README.md)，实现与验收边界见 [RAG 交接](docs/05_RAG实施与验收.md)。改动后重打包；脚本不会自动用最新源码替换正在运行的进程。代码留在 `codex/rag-p0` 工作区，需负责人审核后提交。

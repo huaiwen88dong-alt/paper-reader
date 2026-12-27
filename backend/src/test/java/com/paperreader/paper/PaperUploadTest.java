@@ -41,6 +41,13 @@ class PaperUploadTest {
         assertThrows(org.springframework.dao.DataAccessException.class,()->service.upload("1",pdf(),"论文",null,null,null));
         try(var files=Files.list(directory)) { assertEquals(0,files.count()); }
     }
+    @Test void allowsLimitedLeadingWhitespaceButRejectsAnExecutablePrefix() {
+        when(mapper.insert(any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("reached persistence"));
+        var whitespace=new MockMultipartFile("file","a.pdf","application/pdf"," \r\n%PDF-1.7\n%%EOF".getBytes());
+        assertThrows(org.springframework.dao.DataAccessException.class,()->service.upload("1",whitespace,"论文",null,null,null));
+        var prefix=new MockMultipartFile("file","a.pdf","application/pdf","MZ%PDF-1.7".getBytes());
+        assertEquals(41501,assertThrows(BusinessException.class,()->service.upload("1",prefix,"论文",null,null,null)).getCode());
+    }
     @Test void rejectsEmptyTitleAndWrongMime() {
         assertThrows(BusinessException.class,()->service.upload("1",pdf()," ",null,null,null));
         var file=new MockMultipartFile("file","a.pdf","text/plain","%PDF-".getBytes());

@@ -1,7 +1,7 @@
 # Java 后端
 
-当前已接入用户认证、论文、笔记和课题组接口。
-Java 源码目标版本为 17；Spring Boot 固定为 3.5.16。后续 Spring AI 版本由 C 集成时共同验证。
+当前已接入用户认证、论文、笔记、课题组、讨论反馈及真实 RAG。
+Java 源码目标版本为 17；Spring Boot 3.5.16、Spring AI 1.1.5。完整路径和限制见 [RAG 交接](../docs/05_RAG实施与验收.md)。
 
 ## 分层职责
 
@@ -18,7 +18,7 @@ src/main/java/com/paperreader/
   paper/                           论文管理（B）
   note/                            私人笔记（B）
   group/                           课题组（B）
-  ai/                              C 的解析与 AI 预留目录
+  ai/                              Java 解析、切片、索引、检索、模型、引用及会话
   discussion/                      D 的评论和阅读反馈接口
 ```
 
@@ -32,7 +32,7 @@ package-info.java 说明该层用途，业务类在实现对应功能时添加�
 `POST index-retry` 重试失败阶段。成功返回 PENDING，客户端继续轮询 parse-status。
 索引重试不增加版本号。删除使用 `DELETE /api/v1/papers/{paperId}`。
 
-C 接入时提供一个实现 `paper.service.PaperProcessing` 的 Spring Bean。
+`ai.index.IndexService` 已实现 `paper.service.PaperProcessing`，通过 `AI_ENABLED=true` 启用。
 
 - `enqueue` 应在有界执行器接收任务后返回，拒绝时抛异常。解析从原 PDF 开始，
   完成后继续索引。单独重建索引时，复用原版本切片，按论文和版本清理旧点。
@@ -57,15 +57,15 @@ C 接入时提供一个实现 `paper.service.PaperProcessing` 的 Spring Bean。
 用户：GET /api/v1/users/me，请求头 Authorization: Bearer <token>。
 密码按 UTF-8 校验 8–72 字节；账号转小写，重复注册 409；无效凭证 401。
 
-## PDF 上传（F02，部分实现）
+## PDF 上传（F02/F03）
 
 POST /api/v1/papers，需 Authorization: Bearer <token>，请求体选择 multipart/form-data。
 file 为 PDF 文件，title 必填；authors、abstractText、keywords 可选。
-限制20 MiB，扩展名.pdf、MIME application/pdf、开头%PDF-须同时符合；这只是基本签名校验，完整解析交给C。
+限制20 MiB，扩展名.pdf、MIME application/pdf及%PDF-签名须同时符合；允许签名前有限 ASCII 空白以兼容实际资料，其他前缀拒绝。之后由 PDFBox 完整解析。
 PAPER_STORAGE_DIR 配置非公开文件目录，默认相对于工作目录的 storage/papers，不对外提供静态访问。
 返回201及 Paper 数据；不包含 storageKey。入库失败尝试删除文件，清理失败记录日志供人工处理。
 
-目前仅实现文件上传、论文记录保存，未触发C的解析服务，parseStatus/indexStatus均为PENDING；不能作为完整F02/F03验收。
+AI_ENABLED=true 时上传触发异步解析与索引；仅双 READY 允许问答。禁用 AI 的业务测试模式不启动模型，上传保持 PENDING。
 
 测试使用模拟Mapper和临时目录，不需要真实数据库。
 真实联调顺序：注册→登录→带token上传。SQL迁移仍由D维护。
