@@ -45,6 +45,30 @@ public final class RagService {
         long uid=id(user);
         return new PageResult<>(repository.conversations(uid,page,size),page,size,repository.conversationCount(uid));
     }
+    public PageResult<Conversation> paperConversations(String user,String paper,int page,int size) {
+        papers.detail(user,paper);
+        if(page<1 || size<1 || size>100)throw error(400,40001,"分页参数不合法");
+        long uid=id(user),pid=id(paper);
+        return new PageResult<>(repository.paperConversations(uid,pid,page,size),page,size,repository.paperConversationCount(uid,pid));
+    }
+    public Conversation createConversation(String user,String paper,String title) {
+        papers.detail(user,paper);
+        if(title!=null && (title.isBlank() || title.length()>200))throw error(400,40001,"会话标题不合法");
+        long uid=id(user),pid=id(paper);
+        return repository.createConversation(uid,pid,title==null||title.isBlank()?null:title.trim());
+    }
+    public Conversation renameConversation(String user,String conversation,String title) {
+        long uid=id(user),cid=id(conversation);
+        if(title==null || title.isBlank() || title.length()>200)throw error(400,40001,"会话标题不合法");
+        owned(uid,cid,false);
+        repository.renameConversation(cid,uid,title.trim());
+        return owned(uid,cid,false);
+    }
+    public void deleteConversation(String user,String conversation) {
+        long uid=id(user),cid=id(conversation);
+        owned(uid,cid,false);
+        tx.executeWithoutResult(s->{ owned(uid,cid,true); repository.deleteConversation(cid,uid); });
+    }
     public PageResult<Message> history(String user,String conversation,int page,int size) {
         long cid=id(conversation);
         owned(id(user),cid,false);

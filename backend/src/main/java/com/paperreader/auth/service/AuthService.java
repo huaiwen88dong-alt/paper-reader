@@ -61,6 +61,16 @@ public class AuthService {
         if (user == null) throw unauthorized();
         return response(user);
     }
+    public UserResponse updateCurrentUser(String userId, String displayName) {
+        if (displayName == null || displayName.isBlank() || displayName.length() > 64)
+            throw new BusinessException(HttpStatus.BAD_REQUEST, 40001, "显示名不合法");
+        User user;
+        try { user = users.findById(Long.valueOf(userId)); }
+        catch (NumberFormatException ex) { throw unauthorized(); }
+        if (user == null) throw unauthorized();
+        users.updateDisplayName(user.id(), displayName.trim());
+        return response(users.findById(user.id()));
+    }
     private UserResponse response(User user) {
         return new UserResponse(user.id().toString(), user.username(), user.displayName(), user.createdAt().toInstant(ZoneOffset.UTC));
     }

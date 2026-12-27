@@ -81,6 +81,23 @@ public class GroupService {
         if(row==null)throw error(404,40401,"发布记录不存在");
         if(row.withdrawnAt()==null)groups.withdraw(member.groupId(),pid,LocalDateTime.now(ZoneOffset.UTC));
     }
+    public record ReadingListItem(String paperId,String title,java.util.List<ReadingListMember> members){}
+    public record ReadingListMember(String userId,String displayName,Integer lastPage,String status){}
+    public PageResult<ReadingListItem> readingList(String userId,String groupId,int page,int size){
+        var member=membership(userId,groupId);validatePage(page,size);long gid=member.groupId();
+        var papers=groups.readingListPapers(gid,((long)page-1)*size,size);
+        var items=papers.stream().map(row->{
+            long pid=((Number)row.get("paper_id")).longValue();
+            String title=(String)row.get("title");
+            var members=groups.readingListMembers(gid,pid).stream().map(m->{
+                String status=m.get("status")==null?"UNREAD":(String)m.get("status");
+                Integer lastPage=m.get("last_page")==null?null:((Number)m.get("last_page")).intValue();
+                return new ReadingListMember(String.valueOf(((Number)m.get("user_id")).longValue()),(String)m.get("display_name"),lastPage,status);
+            }).toList();
+            return new ReadingListItem(Long.toString(pid),title,members);
+        }).toList();
+        return new PageResult<>(items,page,size,groups.countActivePapers(gid));
+    }
     private GroupMember mentor(String userId,String groupId){
         var member=membership(userId,groupId);
         if(!"MENTOR".equals(member.role()))throw error(403,40301,"仅组内导师可操作论文发布");return member;

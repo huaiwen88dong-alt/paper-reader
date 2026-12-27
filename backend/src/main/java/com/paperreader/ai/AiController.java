@@ -24,6 +24,18 @@ public class AiController {
             @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest request){return ok(rag.conversations(user.getSubject(),page,pageSize),request);}
     @PostMapping("/papers/{paperId}/conversation")
     public ApiResponse<Conversation> conversation(@AuthenticationPrincipal Jwt user,@PathVariable String paperId,HttpServletRequest request){return ok(rag.conversation(user.getSubject(),paperId),request);}
+    @GetMapping("/papers/{paperId}/conversations")
+    public ApiResponse<PageResult<Conversation>> paperConversations(@AuthenticationPrincipal Jwt user,@PathVariable String paperId,
+            @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest request){return ok(rag.paperConversations(user.getSubject(),paperId,page,pageSize),request);}
+    @PostMapping("/papers/{paperId}/conversations")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public ApiResponse<Conversation> createConversation(@AuthenticationPrincipal Jwt user,@PathVariable String paperId,
+            @RequestBody CreateConversationRequest body,HttpServletRequest request){return ok(rag.createConversation(user.getSubject(),paperId,body.title()),request);}
+    @PatchMapping("/conversations/{conversationId}")
+    public ApiResponse<Conversation> renameConversation(@AuthenticationPrincipal Jwt user,@PathVariable String conversationId,
+            @RequestBody RenameConversationRequest body,HttpServletRequest request){return ok(rag.renameConversation(user.getSubject(),conversationId,body.title()),request);}
+    @DeleteMapping("/conversations/{conversationId}")
+    public ApiResponse<Void> deleteConversation(@AuthenticationPrincipal Jwt user,@PathVariable String conversationId,HttpServletRequest request){rag.deleteConversation(user.getSubject(),conversationId);return ok(null,request);}
     @GetMapping("/conversations/{conversationId}/messages")
     public ApiResponse<PageResult<Message>> history(@AuthenticationPrincipal Jwt user,@PathVariable String conversationId,
             @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest request){return ok(rag.history(user.getSubject(),conversationId,page,pageSize),request);}

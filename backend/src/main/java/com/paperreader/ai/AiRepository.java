@@ -14,7 +14,7 @@ public final class AiRepository {
     private final JdbcTemplate db;
     public AiRepository(JdbcTemplate db) { this.db = db; }
     public List<Conversation> conversations(long user, int page, int size) {
-        return db.query("SELECT id,paper_id,user_id,created_at,updated_at FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?",
+        return db.query("SELECT id,paper_id,user_id,title,created_at,updated_at FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?",
                 CONVERSATION, user, size, (page - 1L) * size);
     }
     public long conversationCount(long user) {
@@ -132,25 +132,43 @@ public final class AiRepository {
                 ? "UPDATE papers SET parse_status='FAILED',parse_error='PDF 无法提取正文、受保护或超过处理限制',updated_at=UTC_TIMESTAMP(3) WHERE id=?"
                 : "UPDATE papers SET index_status='FAILED',index_error='向量索引不可用或模型配置不一致，请检查服务后重试',updated_at=UTC_TIMESTAMP(3) WHERE id=?", id);
     }
-    private static final RowMapper<Conversation> CONVERSATION = (rs,n) -> new Conversation(rs.getString("id"),rs.getString("paper_id"),rs.getString("user_id"),rs.getTimestamp("created_at").toInstant(),rs.getTimestamp("updated_at").toInstant());
+    private static final RowMapper<Conversation> CONVERSATION = (rs,n) -> new Conversation(rs.getString("id"),rs.getString("paper_id"),rs.getString("user_id"),rs.getString("title"),rs.getTimestamp("created_at").toInstant(),rs.getTimestamp("updated_at").toInstant());
     public Conversation conversation(long id, long user, boolean lock) {
-        var rows = db.query("SELECT id,paper_id,user_id,created_at,updated_at FROM conversations WHERE id=? AND user_id=?" + (lock ? " FOR UPDATE" : ""), CONVERSATION,id,user);
+        var rows = db.query("SELECT id,paper_id,user_id,title,created_at,updated_at FROM conversations WHERE id=? AND user_id=?" + (lock ? " FOR UPDATE" : ""), CONVERSATION,id,user);
         return rows.isEmpty() ? null : rows.get(0);
     }
     public Conversation getOrCreate(long user, long paper) {
-        db.update("""
-                INSERT INTO conversations(user_id,paper_id,created_at,updated_at) VALUES (?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
-                ON DUPLICATE KEY UPDATE id=id
-                """,user,paper);
-        return db.queryForObject("SELECT id,paper_id,user_id,created_at,updated_at FROM conversations WHERE user_id=? AND paper_id=?",CONVERSATION,user,paper);
+        var rows = db.query("SELECT id,paper_id,user_id,title,created_at,updated_at FROM conversations WHERE user_id=? AND paper_id=? ORDER BY updated_at DESC,id DESC LIMIT 1", CONVERSATION, user, paper);
+        if (!rows.isEmpty()) return rows.get(0);
+        long id = insert("INSERT INTO conversations(user_id,paper_id,title,created_at,updated_at) VALUES (?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", user, paper, null);
+        return db.queryForObject("SELECT id,paper_id,user_id,title,created_at,updated_at FROM conversations WHERE id=?", CONVERSATION, id);
+    }
+    public List<Conversation> paperConversations(long user, long paper, int page, int size) {
+        return db.query("SELECT id,paper_id,user_id,title,created_at,updated_at FROM conversations WHERE user_id=? AND paper_id=? ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?",
+                CONVERSATION, user, paper, size, (page - 1L) * size);
+    }
+    public long paperConversationCount(long user, long paper) {
+        return db.queryForObject("SELECT COUNT(*) FROM conversations WHERE user_id=? AND paper_id=?", Long.class, user, paper);
+    }
+    public Conversation createConversation(long user, long paper, String title) {
+        long id = insert("INSERT INTO conversations(user_id,paper_id,title,created_at,updated_at) VALUES (?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", user, paper, title);
+        return db.queryForObject("SELECT id,paper_id,user_id,title,created_at,updated_at FROM conversations WHERE id=?", CONVERSATION, id);
+    }
+    public void renameConversation(long id, long user, String title) {
+        db.update("UPDATE conversations SET title=?,updated_at=UTC_TIMESTAMP(3) WHERE id=? AND user_id=?", title, id, user);
+    }
+    public void deleteConversation(long id, long user) {
+        db.update("DELETE FROM message_citations WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?)", id);
+        db.update("DELETE FROM messages WHERE conversation_id=?", id);
+        db.update("DELETE FROM conversations WHERE id=? AND user_id=?", id, user);
     }
     public List<Message> messages(long conversation, int page, int size) {
-        return db.query("SELECT id,conversation_id,role,content,evidence_status,created_at FROM messages WHERE conversation_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",
-                (rs,n) -> new Message(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),citations(rs.getLong(1)),rs.getString(5),rs.getTimestamp(6).toInstant()),conversation,size,(page-1L)*size);
+        return db.query("SELECT m.id,m.conversation_id,m.role,m.content,m.evidence_status,m.created_at,COALESCE(m.mode,u.mode) AS mode FROM messages m LEFT JOIN messages u ON u.id=m.reply_to_message_id WHERE m.conversation_id=? ORDER BY m.created_at,m.id LIMIT ? OFFSET ?",
+                (rs,n) -> new Message(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),citations(rs.getLong(1)),rs.getString(5),rs.getTimestamp(6).toInstant(),rs.getString(7)),conversation,size,(page-1L)*size);
     }
     public Message message(long id) {
-        return db.queryForObject("SELECT id,conversation_id,role,content,evidence_status,created_at FROM messages WHERE id=?",
-                (rs,n) -> new Message(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),citations(rs.getLong(1)),rs.getString(5),rs.getTimestamp(6).toInstant()),id);
+        return db.queryForObject("SELECT m.id,m.conversation_id,m.role,m.content,m.evidence_status,m.created_at,COALESCE(m.mode,u.mode) AS mode FROM messages m LEFT JOIN messages u ON u.id=m.reply_to_message_id WHERE m.id=?",
+                (rs,n) -> new Message(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),citations(rs.getLong(1)),rs.getString(5),rs.getTimestamp(6).toInstant(),rs.getString(7)),id);
     }
     private List<Citation> citations(long message) {
         return db.query("SELECT c.id,c.chunk_id,p.page_no,c.excerpt,c.citation_no FROM message_citations c JOIN paper_pages p ON p.id=c.paper_page_id WHERE c.message_id=? ORDER BY c.citation_no",

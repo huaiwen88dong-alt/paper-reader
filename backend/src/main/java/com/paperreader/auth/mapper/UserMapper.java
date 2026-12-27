@@ -10,4 +10,6 @@ public interface UserMapper {
                @Param("name") String name, @Param("createdAt") java.time.LocalDateTime createdAt);
     @Select("SELECT id, username, password_hash, display_name, created_at FROM users WHERE id = #{id}")
     User findById(Long id);
+    @Update("UPDATE users SET display_name=#{name} WHERE id=#{id}")
+    int updateDisplayName(@Param("id") long id, @Param("name") String name);
 }

@@ -34,5 +34,7 @@ public class GroupController {
     public ApiResponse<PageResult<GroupPaperResponse>> papers(@AuthenticationPrincipal Jwt user,@PathVariable String groupId,@RequestParam(required=false) String q,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest req){return ApiResponse.success(groups.papers(user.getSubject(),groupId,q,page,pageSize),rid(req));}
     @DeleteMapping("/{groupId}/papers/{paperId}")
     public ApiResponse<Void> withdraw(@AuthenticationPrincipal Jwt user,@PathVariable String groupId,@PathVariable String paperId,HttpServletRequest req){groups.withdraw(user.getSubject(),groupId,paperId);return ApiResponse.success(null,rid(req));}
+    @GetMapping("/{groupId}/reading-list")
+    public ApiResponse<PageResult<GroupService.ReadingListItem>> readingList(@AuthenticationPrincipal Jwt user,@PathVariable String groupId,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest req){return ApiResponse.success(groups.readingList(user.getSubject(),groupId,page,pageSize),rid(req));}
     private String rid(HttpServletRequest req){return (String)req.getAttribute(RequestIdFilter.ATTRIBUTE);}
 }

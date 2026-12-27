@@ -57,7 +57,7 @@ public class NoteService {
         if(page<1||count==null||page>count) throw error(400,40001,"无法确认合法页码");
     }
     private void validate(String type,String title,String content,boolean required) {
-        if((type!=null&&!Set.of("GENERAL","QUESTION","INSIGHT").contains(type)) || (title!=null&&title.length()>200)
+        if((type!=null&&!Set.of("GENERAL","QUESTION","INSIGHT","READING_CARD").contains(type)) || (title!=null&&title.length()>200)
                 || (required&&content==null) || (content!=null&&(content.isBlank()||content.length()>10000)))
             throw error(400,40001,"笔记参数不合法");
     }

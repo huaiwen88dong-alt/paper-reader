@@ -38,4 +38,12 @@ public interface GroupMapper {
     java.util.List<GroupPaper> papers(@Param("groupId") long groupId,@Param("q") String q,@Param("offset") long offset,@Param("limit") int limit);
     @Select("SELECT COUNT(*)"+PAPER_FILTER)
     long countPapers(@Param("groupId") long groupId,@Param("q") String q);
+
+    // 阅读清单：组内活跃论文 + 各成员阅读进度
+    @Select("SELECT p.id AS paper_id, p.title AS title FROM group_papers gp JOIN papers p ON p.id=gp.paper_id WHERE gp.group_id=#{groupId} AND gp.withdrawn_at IS NULL ORDER BY gp.published_at DESC,gp.paper_id DESC LIMIT #{limit} OFFSET #{offset}")
+    java.util.List<java.util.Map<String,Object>> readingListPapers(@Param("groupId") long groupId,@Param("offset") long offset,@Param("limit") int limit);
+    @Select("SELECT COUNT(*) FROM group_papers WHERE group_id=#{groupId} AND withdrawn_at IS NULL")
+    long countActivePapers(long groupId);
+    @Select("SELECT m.user_id AS user_id, u.display_name AS display_name, rp.last_page AS last_page, rp.status AS status FROM group_members m JOIN users u ON u.id=m.user_id LEFT JOIN reading_progress rp ON rp.paper_id=#{paperId} AND rp.user_id=m.user_id WHERE m.group_id=#{groupId} ORDER BY m.user_id")
+    java.util.List<java.util.Map<String,Object>> readingListMembers(@Param("groupId") long groupId,@Param("paperId") long paperId);
 }

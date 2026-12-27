@@ -28,4 +28,8 @@ public class AuthController {
     public ApiResponse<UserResponse> me(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request) {
         return ApiResponse.success(auth.currentUser(jwt.getSubject()), (String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
     }
+    @PutMapping("/users/me")
+    public ApiResponse<UserResponse> updateMe(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody com.paperreader.auth.dto.request.UpdateDisplayNameRequest body, HttpServletRequest request) {
+        return ApiResponse.success(auth.updateCurrentUser(jwt.getSubject(), body.displayName()), (String)request.getAttribute(RequestIdFilter.ATTRIBUTE));
+    }
 }
