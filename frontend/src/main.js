@@ -2,7 +2,7 @@ import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import {
   ElConfigProvider, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElPagination,
-  ElPopconfirm, ElSkeleton, ElTabPane, ElTabs, ElTree,
+  ElPopconfirm, ElPopover, ElSkeleton, ElTabPane, ElTabs, ElTree,
 } from 'element-plus'
 import 'element-plus/dist/index.css'
 import './style.css'
@@ -60,7 +60,7 @@ window.addEventListener('session-expired', () => {
 const app = createApp(App)
 for (const component of [
   ElConfigProvider, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElPagination,
-  ElPopconfirm, ElSkeleton, ElTabPane, ElTabs, ElTree,
+  ElPopconfirm, ElPopover, ElSkeleton, ElTabPane, ElTabs, ElTree,
 ]) {
   app.use(component)
 }

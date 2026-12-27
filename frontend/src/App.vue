@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Files, Notebook, User } from '@element-plus/icon
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { session, setSession } from './api/client'
 import { updateProfile } from './api/auth'
+import NotificationBell from './components/NotificationBell.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -89,6 +90,7 @@ async function saveProfile() {
         </RouterLink>
       </nav>
       <div class="rail-footer">
+        <NotificationBell />
         <button class="rail-toggle" :aria-label="railActionLabel" :aria-expanded="!isRailCollapsed" aria-controls="main-navigation" @click="toggleRail">
           <ArrowRight v-if="isRailCollapsed" /><ArrowLeft v-else />
           <span class="rail-label">{{ railActionLabel }}</span>

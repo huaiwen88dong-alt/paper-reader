@@ -1,13 +1,15 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, Document, Star, StarFilled, Upload } from '@element-plus/icons-vue'
+import { ArrowRight, DataAnalysis, Document, Star, StarFilled, Upload } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { mockEnabled, session } from '../api/client'
 import { getPaper, listPapers } from '../api/papers'
 import { getPreference } from '../api/preferences'
 import { formatDate } from '../format'
 import { recentPaperIds } from '../readingHistory'
 import CollectionPage from '../components/CollectionPage.vue'
+import ComparePapersDialog from '../components/ComparePapersDialog.vue'
 import PaperForm from '../components/PaperForm.vue'
 import PaperThumbnail from '../components/PaperThumbnail.vue'
 
@@ -28,6 +30,9 @@ const uploadOpen = ref(false)
 const preferences = reactive(new Map())
 const favoritesOnly = ref(false)
 const statusFilter = ref('all')
+const compareMode = ref(false)
+const compareSelection = ref([])
+const compareOpen = ref(false)
 const statusOptions = [
   { value: 'all', label: '全部' },
   { value: 'processing', label: '待处理' },
@@ -56,6 +61,49 @@ const visiblePapers = computed(() => {
 
 function isFavorite(paper) {
   return Boolean(preferences.get(paper.id)?.favorite)
+}
+
+const compareCount = computed(() => compareSelection.value.length)
+const compareReady = computed(() =>
+  compareCount.value >= 2 &&
+  compareCount.value <= 5 &&
+  compareSelection.value.every((paper) => paper.parseStatus === 'READY' && paper.indexStatus === 'READY'))
+const allPageSelected = computed(() =>
+  visiblePapers.value.length > 0 && visiblePapers.value.every((paper) => isCompared(paper)))
+
+function isCompared(paper) {
+  return compareSelection.value.some((item) => item.id === paper.id)
+}
+
+function toggleCompareMode() {
+  compareMode.value = !compareMode.value
+  compareSelection.value = []
+}
+
+function toggleCompareSelect(paper) {
+  const index = compareSelection.value.findIndex((item) => item.id === paper.id)
+  if (index >= 0) compareSelection.value.splice(index, 1)
+  else compareSelection.value.push(paper)
+}
+
+function toggleSelectAll(checked) {
+  if (checked) {
+    for (const paper of visiblePapers.value) {
+      if (!isCompared(paper)) compareSelection.value.push(paper)
+    }
+  } else {
+    const ids = new Set(visiblePapers.value.map((paper) => paper.id))
+    compareSelection.value = compareSelection.value.filter((paper) => !ids.has(paper.id))
+  }
+}
+
+function openCompare() {
+  if (compareCount.value < 2 || compareCount.value > 5) return
+  if (!compareReady.value) {
+    ElMessage.warning('参与比较的论文需全部完成解析与索引。')
+    return
+  }
+  compareOpen.value = true
 }
 
 async function loadPreferences(items, request) {
@@ -162,6 +210,9 @@ onBeforeUnmount(() => {
       <button class="collection-action" type="button" @click="uploadOpen = true">
         <Upload aria-hidden="true" /> 上传论文
       </button>
+      <button class="collection-action collection-action-secondary" type="button" :aria-pressed="compareMode" @click="toggleCompareMode">
+        <DataAnalysis aria-hidden="true" /> {{ compareMode ? '取消比较' : '比较论文' }}
+      </button>
     </template>
 
     <template #default>
@@ -212,6 +263,17 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+        <div v-if="compareMode" class="compare-bar" role="status">
+          <p class="compare-bar-status">
+            已选 {{ compareCount }} 篇
+            <span v-if="compareCount < 2 || compareCount > 5">，需选择 2-5 篇</span>
+            <span v-else-if="!compareReady">，所选论文需全部完成解析与索引</span>
+          </p>
+          <div class="compare-bar-actions">
+            <button class="button" type="button" @click="toggleCompareMode">取消</button>
+            <button class="button primary" type="button" :disabled="!compareReady" @click="openCompare">比较所选论文</button>
+          </div>
+        </div>
         <div class="paper-list">
           <el-skeleton v-if="loading" class="list-skeleton" :rows="5" animated />
           <div v-else-if="error" class="empty">
@@ -229,6 +291,9 @@ onBeforeUnmount(() => {
             <table aria-labelledby="papers-heading">
               <thead>
                 <tr>
+                  <th v-if="compareMode" scope="col" class="compare-column">
+                    <input type="checkbox" :checked="allPageSelected" aria-label="全选本页论文" @change="toggleSelectAll($event.target.checked)" />
+                  </th>
                   <th scope="col">标题</th>
                   <th scope="col" class="byline">作者</th>
                   <th scope="col" class="status-column">状态</th>
@@ -238,6 +303,9 @@ onBeforeUnmount(() => {
               </thead>
               <tbody>
                 <tr v-for="paper in visiblePapers" :key="paper.id">
+                  <td v-if="compareMode" class="compare-column">
+                    <input type="checkbox" :checked="isCompared(paper)" :aria-label="'选择比较：' + paper.title" @change="toggleCompareSelect(paper)" />
+                  </td>
                   <td>
                     <RouterLink class="paper-link" :to="{ name: 'paper', params: { paperId: paper.id } }" :title="paper.title">
                       <span class="paper-icon"><Document /></span>
@@ -268,6 +336,7 @@ onBeforeUnmount(() => {
       </section>
 
       <PaperForm v-model:open="uploadOpen" @saved="router.push({ name: 'paper', params: { paperId: $event.id } })" />
+      <ComparePapersDialog v-model:open="compareOpen" :papers="compareSelection" />
     </template>
   </CollectionPage>
 </template>
@@ -301,6 +370,12 @@ onBeforeUnmount(() => {
 .favorites-toggle:hover { border-color: #cbbcaa; }
 .favorites-toggle[aria-pressed='true'] { background: #f6e7cd; color: #9a6a1f; border-color: #e3cdab; }
 .paper-list { border: 1px solid var(--line); border-radius: 11px; overflow: hidden; background: #fff; }
+.compare-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; padding: 10px 13px; border: 1px solid #e7d9c8; border-radius: 9px; background: #faf1e5; color: #583e29; font-size: 13px; }
+.compare-bar-status { margin: 0; flex: 1 1 200px; }
+.compare-bar-status span { color: var(--muted); }
+.compare-bar-actions { display: flex; align-items: center; gap: 8px; }
+.compare-column { width: 44px; text-align: center; padding: 0 8px !important; }
+.compare-column input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
 th, td { text-align: left; padding: 0 13px; border-bottom: 1px solid #efede9; }
 th:first-child, td:first-child { padding-left: 16px; }
