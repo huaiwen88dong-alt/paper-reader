@@ -36,7 +36,7 @@ class RagServiceTest {
         var json = new ObjectMapper();
         rag = new RagService(repository, papers, retrieval, model, new CitationValidator(json),
                 new TransactionTemplate(manager), json, "test", 12000);
-        var conversation = new Conversation("10", "2", "1", Instant.EPOCH, Instant.EPOCH);
+        var conversation = new Conversation("10", "2", "1", null, Instant.EPOCH, Instant.EPOCH);
         when(repository.conversation(10, 1, false)).thenReturn(conversation);
         when(repository.conversation(10, 1, true)).thenReturn(conversation);
         when(papers.detail("1", "2")).thenReturn(new PaperResponse("2", "1", "Paper", null, null, null,

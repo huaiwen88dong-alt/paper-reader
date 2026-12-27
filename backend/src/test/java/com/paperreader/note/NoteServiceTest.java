@@ -38,7 +38,7 @@ class NoteServiceTest {
         assertThrows(BusinessException.class,()->service.create("1","2",new CreateNoteRequest(null,null,"正文",null,"99")));
         when(mapper.pageCount(2L)).thenReturn(5);
         assertThrows(BusinessException.class,()->service.create("1","2",new CreateNoteRequest(null,null,"正文",6,null)));
-        assertThrows(BusinessException.class,()->service.create("1","2",new CreateNoteRequest("READING_CARD",null,"正文",null,null)));
+        assertThrows(BusinessException.class,()->service.create("1","2",new CreateNoteRequest("INVALID_TYPE",null,"正文",null,null)));
         assertThrows(BusinessException.class,()->service.create("1","2",new CreateNoteRequest(null,null," ",null,null)));
         verify(mapper,never()).insert(any());
     }

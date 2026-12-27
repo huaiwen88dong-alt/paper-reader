@@ -31,6 +31,10 @@ class GroupApiTest {
     com.paperreader.progress.mapper.ProgressMapper progressMapper;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.paperreader.learning.mapper.LearningMapper learningMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.annotation.mapper.AnnotationMapper annotationMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.term.mapper.TermMapper termMapper;
     @MockitoBean PaperMapper papers;
     @MockitoBean NoteMapper notes;
     @Autowired MockMvc mvc;

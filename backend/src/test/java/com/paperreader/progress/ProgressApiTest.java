@@ -29,6 +29,8 @@ class ProgressApiTest {
     @MockitoBean com.paperreader.discussion.mapper.DiscussionMapper discussion;
     @MockitoBean ProgressMapper progress;
     @MockitoBean LearningMapper learning;
+    @MockitoBean com.paperreader.annotation.mapper.AnnotationMapper annotationMapper;
+    @MockitoBean com.paperreader.term.mapper.TermMapper termMapper;
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
     String authorization;

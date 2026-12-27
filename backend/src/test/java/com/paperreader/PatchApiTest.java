@@ -29,6 +29,10 @@ class PatchApiTest {
     com.paperreader.progress.mapper.ProgressMapper progressMapper;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.paperreader.learning.mapper.LearningMapper learningMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.annotation.mapper.AnnotationMapper annotationMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.term.mapper.TermMapper termMapper;
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
     String token;
