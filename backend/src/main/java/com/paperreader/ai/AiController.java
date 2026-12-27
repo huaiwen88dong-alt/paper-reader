@@ -17,7 +17,8 @@ import org.springframework.web.bind.annotation.*;
 @ConditionalOnProperty(name="app.ai.enabled",havingValue="true")
 public class AiController {
     private final RagService rag;
-    public AiController(RagService rag){this.rag=rag;}
+    private final com.paperreader.ai.compare.CompareService compareService;
+    public AiController(RagService rag,com.paperreader.ai.compare.CompareService compareService){this.rag=rag;this.compareService=compareService;}
     private <T> ApiResponse<T> ok(T result,HttpServletRequest request){return ApiResponse.success(result,(String)request.getAttribute(RequestIdFilter.ATTRIBUTE));}
     @GetMapping("/conversations")
     public ApiResponse<PageResult<Conversation>> conversations(@AuthenticationPrincipal Jwt user,
@@ -36,6 +37,8 @@ public class AiController {
             @RequestBody RenameConversationRequest body,HttpServletRequest request){return ok(rag.renameConversation(user.getSubject(),conversationId,body.title()),request);}
     @DeleteMapping("/conversations/{conversationId}")
     public ApiResponse<Void> deleteConversation(@AuthenticationPrincipal Jwt user,@PathVariable String conversationId,HttpServletRequest request){rag.deleteConversation(user.getSubject(),conversationId);return ok(null,request);}
+    @PostMapping("/papers/compare")
+    public ApiResponse<CompareResult> compare(@AuthenticationPrincipal Jwt user,@RequestBody CompareRequest body,HttpServletRequest request){return ok(compareService.compare(user.getSubject(),body),request);}
     @GetMapping("/conversations/{conversationId}/messages")
     public ApiResponse<PageResult<Message>> history(@AuthenticationPrincipal Jwt user,@PathVariable String conversationId,
             @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,HttpServletRequest request){return ok(rag.history(user.getSubject(),conversationId,page,pageSize),request);}

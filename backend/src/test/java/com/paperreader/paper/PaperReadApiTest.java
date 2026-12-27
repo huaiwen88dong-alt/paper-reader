@@ -47,6 +47,8 @@ abstract class PaperApiFixture {
     com.paperreader.annotation.mapper.AnnotationMapper annotationMapper;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.paperreader.term.mapper.TermMapper termMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.notification.mapper.NotificationMapper notificationMapper;
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
     String authorization;

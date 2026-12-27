@@ -35,6 +35,8 @@ class AnnotationApiTest {
     com.paperreader.learning.mapper.LearningMapper learningMapper;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.paperreader.term.mapper.TermMapper termMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.notification.mapper.NotificationMapper notificationMapper;
     @MockitoBean AnnotationMapper annotations;
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;

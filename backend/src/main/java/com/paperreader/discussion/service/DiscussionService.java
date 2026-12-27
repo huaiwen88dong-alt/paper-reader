@@ -8,6 +8,7 @@ import com.paperreader.discussion.dto.DiscussionDto.*;
 import com.paperreader.discussion.entity.Submission;
 import com.paperreader.discussion.mapper.DiscussionMapper;
 import com.paperreader.discussion.mapper.DiscussionMapper.Scope;
+import com.paperreader.notification.service.NotificationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,10 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class DiscussionService {
     private final DiscussionMapper mapper;
     private final AuthService auth;
+    private final NotificationService notifications;
 
-    public DiscussionService(DiscussionMapper mapper, AuthService auth) {
+    public DiscussionService(DiscussionMapper mapper, AuthService auth, NotificationService notifications) {
         this.mapper = mapper;
         this.auth = auth;
+        this.notifications = notifications;
     }
 
     private static long id(String raw) {
@@ -56,6 +59,7 @@ public class DiscussionService {
         Submission row = submission(s, body.content(), parent);
         if (parent != null && mapper.lockParent(row) == null) throw missing();
         mapper.addComment(row);
+        notifications.recordMentions(s.groupId(), s.paperId(), row.userId, row.id, row.content);
         return mapper.comment(row.id);
     }
 

@@ -17,4 +17,7 @@ public final class AiData {
     public record Reference(int citationNo, String chunkId) {}
     public record CreateConversationRequest(String title) {}
     public record RenameConversationRequest(String title) {}
+    public record CompareRequest(String clientRequestId, List<String> paperIds, String question) {}
+    public record CompareCitation(int citationNo, String paperId, String title, int pageNo, String excerpt) {}
+    public record CompareResult(String answer, String evidenceStatus, List<CompareCitation> citations) {}
 }

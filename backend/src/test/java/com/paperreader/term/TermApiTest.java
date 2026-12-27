@@ -36,6 +36,8 @@ class TermApiTest {
     com.paperreader.learning.mapper.LearningMapper learningMapper;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.paperreader.annotation.mapper.AnnotationMapper annotationMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.notification.mapper.NotificationMapper notificationMapper;
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
     String authorization;

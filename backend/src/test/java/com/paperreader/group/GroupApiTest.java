@@ -35,6 +35,8 @@ class GroupApiTest {
     com.paperreader.annotation.mapper.AnnotationMapper annotationMapper;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.paperreader.term.mapper.TermMapper termMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.paperreader.notification.mapper.NotificationMapper notificationMapper;
     @MockitoBean PaperMapper papers;
     @MockitoBean NoteMapper notes;
     @Autowired MockMvc mvc;

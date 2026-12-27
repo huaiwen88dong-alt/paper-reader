@@ -65,4 +65,7 @@ public class AiConfiguration {
     @Bean RagService ragService(AiRepository repository,PaperService papers,RetrievalService retrieval,ModelClient model,PlatformTransactionManager manager,ObjectMapper json,Environment env){
         return new RagService(repository,papers,retrieval,model,new CitationValidator(json),new TransactionTemplate(manager),json,env.getProperty("app.ai.chat-model"),env.getProperty("app.ai.context-tokens",Integer.class,12000));
     }
+    @Bean com.paperreader.ai.compare.CompareService compareService(PaperService papers,RetrievalService retrieval,ModelClient model,ObjectMapper json){
+        return new com.paperreader.ai.compare.CompareService(papers,retrieval,model,new CitationValidator(json),json);
+    }
 }
