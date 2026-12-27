@@ -30,6 +30,7 @@ public final class RagService {
     private final int contextTokens;
     private final Set<Long> active=ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.Semaphore capacity=new java.util.concurrent.Semaphore(2);
+    private static final Set<String> MODES=Set.of("ASK","OVERVIEW","EXPLAIN","TRANSLATE","PREREQUISITES","METHOD","INNOVATION");
     public RagService(AiRepository repository,PaperService papers,RetrievalService retrieval,ModelClient model,
                       CitationValidator validator,TransactionTemplate tx,ObjectMapper json,String modelName,int contextTokens) {
         this.repository=repository;this.papers=papers;this.retrieval=retrieval;this.model=model;
@@ -83,13 +84,13 @@ public final class RagService {
                 owned(uid,cid,true);
                 if(repository.processing(cid))
                     throw error(409,40901,"会话仍有正在处理的请求");
-                return repository.beginQuestion(cid,request,fingerprint);
+                return repository.beginQuestion(cid,request,fingerprint,contentLabel(request));
             });
             String history=repository.history(cid,1800);
-            String query=request.question()==null?"论文概览":request.question();
-            var found=retrieval.retrieve(user,id(c.paperId()),paper.indexVersion(),query+"\n"+repository.history(cid,400),"OVERVIEW".equals(request.mode()));
+            var spec=modeSpec(request);
+            var found=retrieval.retrieve(user,id(c.paperId()),paper.indexVersion(),spec.query()+"\n"+repository.history(cid,400),spec.overview());
             var context=new ArrayList<Chunk>();
-            int budget=contextTokens-4500-FixedChunker.estimate(query)-FixedChunker.estimate(history)-FixedChunker.estimate(request.selectedText()==null?"":request.selectedText());
+            int budget=contextTokens-4500-FixedChunker.estimate(spec.query())-FixedChunker.estimate(history)-FixedChunker.estimate(request.selectedText()==null?"":request.selectedText());
             for(Chunk chunk:found) {
                 int cost=FixedChunker.estimate(chunk.content())+100;
                 if(cost<=budget){context.add(chunk);budget-=cost;}
@@ -98,7 +99,7 @@ public final class RagService {
             Answer answer;
             if(context.isEmpty()) answer=new Answer("当前检索范围内没有足够的论文证据，无法可靠回答。","INSUFFICIENT",List.of());
             else {
-                String prompt=json.writeValueAsString(Map.of("mode",request.mode(),"question",query,"history",history,"selectedText",request.selectedText()==null?"":request.selectedText(),
+                String prompt=json.writeValueAsString(Map.of("mode",request.mode(),"question",spec.query(),"history",history,"selectedText",request.selectedText()==null?"":request.selectedText(),
                         "coverageNotice","仅提供检索片段，章节可能未完全覆盖", "chunks",context.stream().map(x->Map.of("chunkId",Long.toString(x.id()),"content",x.content(),"section",x.sectionPath()==null?"未识别":x.sectionPath())).toList()));
                 answer=validator.validate(model.complete(prompt).text(),context);
             }
@@ -118,15 +119,44 @@ public final class RagService {
             throw error(timeout?504:502,timeout?50401:50201,timeout?"模型请求超时，请重试同一问题":"模型或检索服务暂不可用，请稍后重试");
         } finally {active.remove(cid);capacity.release();}
     }
+    private record ModeSpec(String query,boolean overview) {}
+    private ModeSpec modeSpec(AskRequest r) {
+        return switch(r.mode()) {
+            case "OVERVIEW" -> new ModeSpec("论文概览",true);
+            case "PREREQUISITES" -> new ModeSpec(questionOr(r,"本文所需的前置知识"),true);
+            case "METHOD" -> new ModeSpec(questionOr(r,"本文的核心方法"),true);
+            case "INNOVATION" -> new ModeSpec(questionOr(r,"本文的创新点"),true);
+            case "EXPLAIN","TRANSLATE" -> new ModeSpec(r.selectedText()!=null&&!r.selectedText().isBlank()?r.selectedText():r.question(),false);
+            default -> new ModeSpec(r.question(),false);
+        };
+    }
+    private String questionOr(AskRequest r,String fallback) {
+        return r.question()==null||r.question().isBlank()?fallback:r.question();
+    }
+    private String contentLabel(AskRequest r) {
+        return switch(r.mode()) {
+            case "OVERVIEW" -> "生成论文概览";
+            case "EXPLAIN" -> r.selectedText()!=null&&!r.selectedText().isBlank()?"解释选中文本":(r.question()!=null?r.question():"解释文本");
+            case "TRANSLATE" -> r.selectedText()!=null&&!r.selectedText().isBlank()?"翻译选中文本":(r.question()!=null?r.question():"翻译文本");
+            case "PREREQUISITES" -> "整理前置知识";
+            case "METHOD" -> "提炼核心方法";
+            case "INNOVATION" -> "归纳创新点";
+            default -> r.question();
+        };
+    }
     private String fingerprint(AskRequest request) {
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json.writeValueAsBytes(request)));}
         catch(Exception ex){throw new IllegalStateException(ex);}
     }
     private void validate(AskRequest r) {
-        if(r==null || r.clientRequestId()==null || !r.clientRequestId().matches("[a-zA-Z0-9_-]{1,64}")
-                || !("ASK".equals(r.mode()) || "OVERVIEW".equals(r.mode()))
-                || ("ASK".equals(r.mode()) && (r.question()==null || r.question().isBlank()))
-                || (r.question()!=null && r.question().length()>4000) || (r.selectedText()!=null && r.selectedText().length()>8000))throw error(400,40001,"问答参数不合法");
+        if(r==null || r.clientRequestId()==null || !r.clientRequestId().matches("[a-zA-Z0-9_-]{1,64}"))throw error(400,40001,"问答参数不合法");
+        String mode=r.mode();
+        if(!MODES.contains(mode))throw error(400,40001,"问答参数不合法");
+        if("ASK".equals(mode) && (r.question()==null || r.question().isBlank()))throw error(400,40001,"问答参数不合法");
+        boolean explain=mode.equals("EXPLAIN")||mode.equals("TRANSLATE");
+        if(explain && (r.selectedText()==null||r.selectedText().isBlank()) && (r.question()==null||r.question().isBlank()))throw error(400,40001,"解释或翻译需要选中文本或问题");
+        if(r.question()!=null && r.question().length()>4000)throw error(400,40001,"问答参数不合法");
+        if(r.selectedText()!=null && r.selectedText().length()>8000)throw error(400,40001,"问答参数不合法");
     }
     public static long id(String value) {
         try{long id=Long.parseLong(value);if(id<=0)throw new NumberFormatException();return id;}

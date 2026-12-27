@@ -26,7 +26,7 @@ public final class AiRepository {
     public boolean processing(long conversation) {
         return db.queryForObject("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND request_status='PROCESSING'", Integer.class, conversation) > 0;
     }
-    public long beginQuestion(long conversation, AskRequest request, String fingerprint) {
+    public long beginQuestion(long conversation, AskRequest request, String fingerprint, String content) {
         var previous = request(conversation, request.clientRequestId());
         if (!previous.isEmpty()) {
             long id = ((Number) previous.get(0).get("id")).longValue();
@@ -37,7 +37,7 @@ public final class AiRepository {
                 INSERT INTO messages(conversation_id,role,content,mode,selected_text,page_no,client_request_id,
                 request_fingerprint,request_status,request_updated_at,created_at)
                 VALUES (?,'USER',?,?,?,?,?,?,'PROCESSING',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
-                """, conversation, request.question() == null ? "生成论文概览" : request.question(), request.mode(),
+                """, conversation, content, request.mode(),
                 request.selectedText(), request.pageNo(), request.clientRequestId(), fingerprint);
     }
     public void saveAnswer(long conversation, long question, Answer answer, List<Chunk> context, String model) {
