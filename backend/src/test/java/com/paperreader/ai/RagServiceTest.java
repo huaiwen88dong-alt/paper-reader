@@ -41,7 +41,7 @@ class RagServiceTest {
         when(repository.conversation(10, 1, true)).thenReturn(conversation);
         when(papers.detail("1", "2")).thenReturn(new PaperResponse("2", "1", "Paper", null, null, null,
                 "test.pdf", 100, 2, "READY", null, "READY", null, 1, Instant.EPOCH, Instant.EPOCH));
-        when(repository.beginQuestion(eq(10L), any(), anyString())).thenReturn(20L);
+        when(repository.beginQuestion(eq(10L), any(), anyString(), anyString())).thenReturn(20L);
         when(repository.history(anyLong(), anyInt())).thenReturn("");
         when(retrieval.retrieve(anyString(), anyLong(), anyInt(), anyString(), anyBoolean())).thenReturn(List.of(chunk));
         when(model.complete(anyString())).thenReturn(new ModelClient.Reply(
@@ -51,7 +51,7 @@ class RagServiceTest {
     @Test void modelFailureKeepsQuestionWithoutCreatingAssistant() {
         when(model.complete(anyString())).thenThrow(new IllegalStateException("provider unavailable"));
         assertEquals(50201, assertThrows(BusinessException.class, () -> rag.ask("1", "10", request)).getCode());
-        verify(repository).beginQuestion(eq(10L), eq(request), anyString());
+        verify(repository).beginQuestion(eq(10L), eq(request), anyString(), anyString());
         verify(repository).failQuestion(20);
         verify(repository, never()).saveAnswer(anyLong(), anyLong(), any(), anyList(), anyString());
     }
@@ -100,5 +100,21 @@ class RagServiceTest {
             assertEquals(50201, first.get(5, TimeUnit.SECONDS).getCode());
             verify(model, times(1)).complete(anyString());
         } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test void explainRequiresSelectedTextOrQuestion() {
+        var invalid = new AskRequest("request-2", "EXPLAIN", null, null, null);
+        assertEquals(40001, assertThrows(BusinessException.class, () -> rag.ask("1", "10", invalid)).getCode());
+        verifyNoInteractions(model, retrieval, papers);
+    }
+
+    @Test void templateModesAcceptOmittedQuestion() {
+        rag.ask("1", "10", new AskRequest("request-3", "PREREQUISITES", null, null, null));
+        verify(model).complete(anyString());
+    }
+
+    @Test void translateWithSelectedTextReachesModel() {
+        rag.ask("1", "10", new AskRequest("request-4", "TRANSLATE", null, "two-stage", null));
+        verify(model).complete(anyString());
     }
 }
