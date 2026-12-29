@@ -1,10 +1,12 @@
 <script setup>
+import { p1Enabled } from '../features'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, DataAnalysis, Document, Star, StarFilled, Upload } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { mockEnabled, session } from '../api/client'
 import { getPaper, listPapers } from '../api/papers'
+import { loadPages } from '../api/notes'
 import { getPreference } from '../api/preferences'
 import { formatDate } from '../format'
 import { recentPaperIds } from '../readingHistory'
@@ -29,6 +31,18 @@ const error = ref('')
 const uploadOpen = ref(false)
 const preferences = reactive(new Map())
 const favoritesOnly = ref(false)
+const tagFilter = ref('')
+const tagsLoading = ref(false)
+const preferenceRequests = new Map()
+const tagOptions = computed(() => {
+  const tags = new Set()
+  for (const preference of preferences.values()) {
+    for (const tag of preference.tags) tags.add(tag)
+  }
+  return [...tags].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+let tagsLoaded = false
+let filteredPapers = null
 const statusFilter = ref('all')
 const compareMode = ref(false)
 const compareSelection = ref([])
@@ -52,11 +66,13 @@ function statusGroup(paper) {
   return 'processing'
 }
 
-const visiblePapers = computed(() => {
-  let list = papers.value
-  if (favoritesOnly.value) list = list.filter((paper) => preferences.get(paper.id)?.favorite)
-  if (statusFilter.value !== 'all') list = list.filter((paper) => statusGroup(paper) === statusFilter.value)
-  return list
+const filtered = computed(() => favoritesOnly.value || tagFilter.value || statusFilter.value !== 'all')
+const emptyMessage = computed(() => {
+  if (tagFilter.value) return '没有符合此标签和筛选条件的论文。'
+  if (query.value) return '没有匹配的论文。'
+  if (statusFilter.value !== 'all') return '没有符合该状态的论文。'
+  if (favoritesOnly.value) return '还没有收藏的论文。'
+  return '论文库还没有论文。'
 })
 
 function isFavorite(paper) {
@@ -68,8 +84,16 @@ const compareReady = computed(() =>
   compareCount.value >= 2 &&
   compareCount.value <= 5 &&
   compareSelection.value.every((paper) => paper.parseStatus === 'READY' && paper.indexStatus === 'READY'))
+const canSelectPage = computed(() => {
+  let count = compareCount.value
+  for (const paper of papers.value) {
+    if (!isCompared(paper)) count += 1
+  }
+  return count <= 5
+})
+
 const allPageSelected = computed(() =>
-  visiblePapers.value.length > 0 && visiblePapers.value.every((paper) => isCompared(paper)))
+  papers.value.length > 0 && papers.value.every((paper) => isCompared(paper)))
 
 function isCompared(paper) {
   return compareSelection.value.some((item) => item.id === paper.id)
@@ -83,16 +107,17 @@ function toggleCompareMode() {
 function toggleCompareSelect(paper) {
   const index = compareSelection.value.findIndex((item) => item.id === paper.id)
   if (index >= 0) compareSelection.value.splice(index, 1)
-  else compareSelection.value.push(paper)
+  else if (compareCount.value < 5) compareSelection.value.push(paper)
+  else ElMessage.warning('最多选择 5 篇论文。')
 }
 
 function toggleSelectAll(checked) {
   if (checked) {
-    for (const paper of visiblePapers.value) {
-      if (!isCompared(paper)) compareSelection.value.push(paper)
+    for (const paper of papers.value) {
+      if (!isCompared(paper)) toggleCompareSelect(paper)
     }
   } else {
-    const ids = new Set(visiblePapers.value.map((paper) => paper.id))
+    const ids = new Set(papers.value.map((paper) => paper.id))
     compareSelection.value = compareSelection.value.filter((paper) => !ids.has(paper.id))
   }
 }
@@ -106,25 +131,90 @@ function openCompare() {
   compareOpen.value = true
 }
 
-async function loadPreferences(items, request) {
-  if (!items.length) return
-  const results = await Promise.allSettled(items.map((paper) => getPreference(paper.id)))
-  if (request !== requestNumber) return
-  results.forEach((result, index) => {
-    if (result.status === 'fulfilled') preferences.set(items[index].id, result.value)
-  })
+// 同一页内复用已读偏好和正在进行的请求，离开论文库后自动失效。
+async function readPreference(paper) {
+  if (preferences.has(paper.id)) return
+  if (preferenceRequests.has(paper.id)) return preferenceRequests.get(paper.id)
+  const request = getPreference(paper.id)
+  preferenceRequests.set(paper.id, request)
+  try {
+    preferences.set(paper.id, await request)
+  } finally {
+    preferenceRequests.delete(paper.id)
+  }
+}
+
+async function loadPreferences(items, request, required = false) {
+  if (!p1Enabled) return
+  for (let start = 0; start < items.length; start += pageSize) {
+    if (request !== requestNumber) return
+    const batch = items.slice(start, start + pageSize)
+    const results = await Promise.allSettled(batch.map(readPreference))
+    if (required) {
+      const failed = results.find(result => result.status === 'rejected')
+      if (failed) throw failed.reason
+    }
+  }
+}
+
+async function loadTags(open) {
+  if (!open || tagsLoading.value || tagsLoaded) return
+  tagsLoading.value = true
+  const request = requestNumber
+  try {
+    let items = papers.value
+    if (query.value || scope.value !== 'all' || filtered.value || total.value > pageSize || loading.value) {
+      items = await loadPages(params => listPapers({ ...params, scope: 'all' }))
+    }
+    await loadPreferences(items, request, true)
+    tagsLoaded = request === requestNumber
+  } catch (failure) {
+    ElMessage.error(failure.message)
+  } finally {
+    tagsLoading.value = false
+  }
+}
+
+function showFilteredPage() {
+  total.value = filteredPapers.length
+  page.value = Math.min(page.value, Math.max(1, Math.ceil(total.value / pageSize)))
+  const start = (page.value - 1) * pageSize
+  papers.value = filteredPapers.slice(start, start + pageSize)
+  loadPreferences(papers.value, requestNumber)
 }
 
 async function load() {
+  filteredPapers = null
   const currentRequest = ++requestNumber
   loading.value = true
   error.value = ''
+  const params = { q: query.value, scope: scope.value }
   try {
-    const result = await listPapers({ q: query.value, scope: scope.value, page: page.value, pageSize })
+    if (!filtered.value) {
+      const result = await listPapers({ ...params, page: page.value, pageSize })
+      if (currentRequest !== requestNumber) return
+      papers.value = result.items
+      total.value = result.total
+      loadPreferences(result.items, currentRequest)
+      return
+    }
+
+    // 后端只支持范围和搜索。先在完整结果中筛选，再按每页十篇分页。
+    let matches = await loadPages((pagination) => listPapers({ ...params, ...pagination }))
     if (currentRequest !== requestNumber) return
-    papers.value = result.items
-    total.value = result.total
-    loadPreferences(result.items, currentRequest)
+    if (statusFilter.value !== 'all') {
+      matches = matches.filter((paper) => statusGroup(paper) === statusFilter.value)
+    }
+    if (favoritesOnly.value || tagFilter.value) {
+      await loadPreferences(matches, currentRequest, true)
+      if (currentRequest !== requestNumber) return
+      if (favoritesOnly.value) matches = matches.filter(isFavorite)
+      if (tagFilter.value) {
+        matches = matches.filter(paper => preferences.get(paper.id).tags.includes(tagFilter.value))
+      }
+    }
+    filteredPapers = matches
+    showFilteredPage()
   } catch (failure) {
     if (currentRequest === requestNumber) error.value = failure.message
   } finally {
@@ -172,7 +262,8 @@ function refreshFromFirstPage() {
 async function changePage(nextPage) {
   if (page.value === nextPage) return
   page.value = nextPage
-  await load()
+  if (filteredPapers) showFilteredPage()
+  else await load()
   await nextTick()
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   papersSection.value?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' })
@@ -183,7 +274,7 @@ watch(query, () => {
   clearTimeout(timer)
   timer = setTimeout(refreshFromFirstPage, 250)
 })
-watch(scope, refreshFromFirstPage)
+watch([scope, statusFilter, favoritesOnly, tagFilter], refreshFromFirstPage)
 
 function shortcut(event) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -257,7 +348,14 @@ onBeforeUnmount(() => {
             <select v-model="statusFilter" class="input scope" aria-label="状态筛选">
               <option v-for="option in statusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
-            <button class="favorites-toggle" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">
+            <el-select
+              v-if="p1Enabled" v-model="tagFilter" class="tag-filter" :value-on-clear="''" placeholder="全部标签"
+              aria-label="标签筛选" clearable filterable :loading="tagsLoading" no-data-text="暂无标签"
+              @visible-change="loadTags"
+            >
+              <el-option v-for="tag in tagOptions" :key="tag" :value="tag" :label="tag" />
+            </el-select>
+            <button v-if="p1Enabled" class="favorites-toggle" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">
               <StarFilled v-if="favoritesOnly" aria-hidden="true" /><Star v-else aria-hidden="true" />
               只看收藏
             </button>
@@ -280,8 +378,8 @@ onBeforeUnmount(() => {
             <p class="error" role="alert">{{ error }}</p>
             <button class="button" @click="load">重试</button>
           </div>
-          <div v-else-if="!visiblePapers.length" class="empty">
-            <p>{{ query ? '没有匹配的论文。' : (statusFilter !== 'all' ? '没有符合该状态的论文。' : (favoritesOnly ? '还没有收藏的论文。' : '论文库还没有论文。')) }}</p>
+          <div v-else-if="!papers.length" class="empty">
+            <p>{{ emptyMessage }}</p>
             <button v-if="query" class="button" @click="query = ''">清空搜索</button>
             <button v-else-if="statusFilter !== 'all'" class="button" @click="statusFilter = 'all'">查看全部状态</button>
             <button v-else-if="favoritesOnly" class="button" @click="favoritesOnly = false">查看全部论文</button>
@@ -292,7 +390,7 @@ onBeforeUnmount(() => {
               <thead>
                 <tr>
                   <th v-if="compareMode" scope="col" class="compare-column">
-                    <input type="checkbox" :checked="allPageSelected" aria-label="全选本页论文" @change="toggleSelectAll($event.target.checked)" />
+                    <input type="checkbox" :disabled="!canSelectPage" :checked="allPageSelected" aria-label="全选本页论文" @change="toggleSelectAll($event.target.checked)" />
                   </th>
                   <th scope="col">标题</th>
                   <th scope="col" class="byline">作者</th>
@@ -302,9 +400,9 @@ onBeforeUnmount(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="paper in visiblePapers" :key="paper.id">
+                <tr v-for="paper in papers" :key="paper.id">
                   <td v-if="compareMode" class="compare-column">
-                    <input type="checkbox" :checked="isCompared(paper)" :aria-label="'选择比较：' + paper.title" @change="toggleCompareSelect(paper)" />
+                    <input type="checkbox" :disabled="compareCount >= 5 && !isCompared(paper)" :checked="isCompared(paper)" :aria-label="'选择比较：' + paper.title" @change="toggleCompareSelect(paper)" />
                   </td>
                   <td>
                     <RouterLink class="paper-link" :to="{ name: 'paper', params: { paperId: paper.id } }" :title="paper.title">
@@ -336,7 +434,7 @@ onBeforeUnmount(() => {
       </section>
 
       <PaperForm v-model:open="uploadOpen" @saved="router.push({ name: 'paper', params: { paperId: $event.id } })" />
-      <ComparePapersDialog v-model:open="compareOpen" :papers="compareSelection" />
+      <ComparePapersDialog v-if="compareOpen" v-model:open="compareOpen" :papers="compareSelection" />
     </template>
   </CollectionPage>
 </template>
@@ -364,6 +462,14 @@ onBeforeUnmount(() => {
 .library-papers { scroll-margin-top: 16px; }
 .papers-heading { min-height: 37px; flex-wrap: wrap; }
 .scope { width: auto; padding: 6px 8px; background: #fff; color: #615649; font-size: 12px; border-color: var(--line); border-radius: 7px; transition: border-color 160ms ease; }
+.tag-filter {
+  width: 132px;
+  --el-border-radius-base: 7px;
+  --el-border-color: var(--line);
+  --el-color-primary: var(--accent);
+  --el-text-color-placeholder: #615649;
+}
+.tag-filter :deep(.el-select__wrapper) { font-size: 12px; }
 .scope:hover { border-color: #cbbcaa; }
 .heading-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .favorites-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #615649; font-size: 12px; transition: border-color 160ms ease, background-color 160ms ease; }

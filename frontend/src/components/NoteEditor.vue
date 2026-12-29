@@ -37,6 +37,13 @@ function onDialogChange(open) {
   if (!open) emit('close')
 }
 
+function hasChanges() {
+  const original = props.draft
+  return pending.value || title.value !== (original.title || '') || content.value !== (original.content || '') || type.value !== (original.type || 'INSIGHT')
+}
+
+defineExpose({ hasChanges })
+
 async function submit() {
   if (pending.value) return
   if (!content.value.trim() || content.value.trim().length > 10000) {
@@ -65,7 +72,7 @@ async function submit() {
         <button class="icon-button" type="button" aria-label="返回笔记列表" :disabled="pending" @click="emit('close')">
           <ArrowLeft />
         </button>
-        <h3 :id="headingId">{{ heading }}</h3>
+        <h3 :id="headingId">{{ dialogTitle }}</h3>
       </div>
       <NoteEditorFields
         ref="inlineFields" v-model:title="title" v-model:content="content" v-model:type="type"
@@ -100,4 +107,5 @@ async function submit() {
 .editor-heading { display: flex; align-items: center; gap: 8px; }
 .editor-heading h3 { margin: 0; font: 700 19px var(--display); }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.editor-actions .button { min-height: 33px; padding: 6px 13px; border-radius: 999px; font-size: 13px; }
 </style>

@@ -1,4 +1,5 @@
 <script setup>
+import { p1Enabled } from '../features'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowRight, Notebook } from '@element-plus/icons-vue'
@@ -11,7 +12,8 @@ import CollectionPage from '../components/CollectionPage.vue'
 import NoteEditor from '../components/NoteEditor.vue'
 
 const route = useRoute()
-const filters = ['全部类型', '阅读摘录', '个人思考', 'AI 总结', '阅读卡片']
+const filters = ['全部类型', '阅读摘录', '个人思考', 'AI 总结']
+if (p1Enabled) filters.push('阅读卡片')
 const filter = ref(filters[0])
 const query = ref('')
 const groups = ref([])
@@ -54,21 +56,20 @@ async function load() {
   }
 
   const papers = [...sources.values()]
-  const loaded = []
+  groups.value = []
   for (let index = 0; index < papers.length && !disposed; index += 6) {
     const results = await Promise.allSettled(papers.slice(index, index + 6).map(async (paper) => {
       const notes = await loadPages((params) => listPaperNotes(paper.id, params))
+      notes.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       return { ...paper, notes: notes.map(withLocation) }
     }))
     if (disposed) return
     for (const result of results) {
-      if (result.status === 'fulfilled') loaded.push(result.value)
+      if (result.status === 'fulfilled') groups.value.push(result.value)
       else if (result.reason.status !== 404) error.value = '部分笔记加载失败，可以重新加载。'
     }
   }
   if (disposed) return
-  for (const paper of loaded) paper.notes.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  groups.value = loaded
   loading.value = false
 }
 
@@ -131,9 +132,9 @@ onBeforeUnmount(() => { disposed = true })
         <button v-for="kind in filters" :key="kind" type="button" :aria-pressed="filter === kind" @click="filter = kind">{{ kind }}</button>
       </div>
 
-      <p v-if="loading" class="empty" role="status">正在加载笔记…</p>
-      <template v-else>
-        <p v-if="error" class="error" role="alert">
+      <p v-if="loading" class="muted" role="status">正在加载笔记…</p>
+      <template v-if="!loading || displayed.length">
+        <p v-if="error && !loading" class="error" role="alert">
           {{ error }} <button class="button" @click="load">重试</button>
         </p>
         <p v-if="!displayed.length" class="notes-empty">

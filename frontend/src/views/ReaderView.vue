@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { p1Enabled } from '../features'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowDown, ArrowLeft, Check, Collection, Download, EditPen, Expand, Fold, MagicStick, Notebook, QuestionFilled } from '@element-plus/icons-vue'
-import { ElSplitter, ElSplitterPanel } from 'element-plus'
-import { mockEnabled, session } from '../api/client'
+import { ArrowDown, ArrowLeft, Check, Download, Expand, Fold, MagicStick, Notebook } from '@element-plus/icons-vue'
+import { ElMessage, ElSplitter, ElSplitterPanel } from 'element-plus'
+import { session } from '../api/client'
 import { retryStage } from '../api/papers'
 import { noteLocation } from '../api/notes'
 import { getProgress, saveProgress } from '../api/progress'
@@ -21,10 +22,22 @@ import TermsPanel from '../components/TermsPanel.vue'
 
 const route = useRoute()
 const paperId = route.params.paperId
+const readerId = session.value.user.id
 const { paper, loading, error, accessDenied, statusError, checkingStatus, load, refreshStatus } = usePaper(paperId)
 const outlineOpen = ref(true)
 const mobilePanel = ref('')
-const tab = ref(mockEnabled ? 'assistant' : 'notes')
+const tab = ref('assistant')
+const categories = [
+  { id: 'notes', label: '摘记' },
+  { id: 'annotations', label: '批注' },
+  { id: 'terms', label: '术语' },
+]
+if (p1Enabled) categories.push({ id: 'questions', label: '问题' })
+const category = ref('notes')
+// 首次打开才加载，之后切换只隐藏面板，保留草稿和滚动位置。
+const visited = ref(new Set())
+const termSelection = ref(null)
+const questionSelection = ref(null)
 const zoom = ref('fit')
 const zoomOptions = [
   { value: 'fit', label: '适合宽度' },
@@ -43,7 +56,11 @@ const retrying = ref(false)
 const retryError = ref('')
 const explainRequest = ref(null)
 const annotationSelection = ref(null)
+const notesPanel = ref(null)
+const assistantBusy = ref(false)
 const conversationId = ref('')
+const conversationBar = ref(null)
+const conversationsReady = ref(false)
 const progressStatusOptions = [
   { value: 'UNREAD', label: '未读' },
   { value: 'READING', label: '阅读中' },
@@ -57,7 +74,8 @@ const progressSaving = ref(false)
 const exporting = ref(false)
 const exportError = ref('')
 let progressTimer
-let progressRequest = 0
+let queuedProgress = null
+const progressLabel = computed(() => progressStatusOptions.find((item) => item.value === progress.value.status).label)
 const aiReady = computed(() => paper.value?.parseStatus === 'READY' && paper.value.indexStatus === 'READY' && !retrying.value)
 const statusMessage = computed(() => {
   if (!paper.value) return ''
@@ -109,30 +127,30 @@ async function openPdf(totalPages) {
   recordPaperOpened(paperId)
   const pageNo = Number(route.query.page)
   if (Number.isInteger(pageNo) && pageNo >= 1 && pageNo <= totalPages) {
-    const location = noteLocation({ paperId, id: route.query.note })
+    let location = { excerpt: window.history.state?.citationExcerpt }
+    if (route.query.note) location = noteLocation({ paperId, id: route.query.note })
     viewer.value?.goToInitialCitation({ ...location, pageNo })
   }
-  await loadProgress()
-  if (progress.value.lastPage > 1 && !Number.isInteger(pageNo) && progress.value.lastPage <= totalPages) {
-    viewer.value?.goToInitialCitation({ pageNo: progress.value.lastPage })
-  }
+  if (p1Enabled) await loadProgress()
 }
 
-function openNoteDraft(draft) {
-  noteDraft.value = draft
+function openCategory(id) {
+  category.value = id
+  visited.value.add(id)
   tab.value = 'notes'
   mobilePanel.value = 'tools'
 }
 
 function noteFromSelection(selection) {
   const excerpt = selection.kind === 'excerpt'
-  openNoteDraft({
+  openCategory('notes')
+  noteDraft.value = {
     kind: excerpt ? '阅读摘录' : '个人思考',
     type: excerpt ? 'GENERAL' : 'INSIGHT',
     pageNo: paper.value.pageCount ? selection.pageNo : undefined,
     content: excerpt ? selection.excerpt.trim() : '',
     location: selection,
-  })
+  }
 }
 
 watch(paper, (value) => {
@@ -169,49 +187,78 @@ function followOutline(item) {
 }
 
 async function loadProgress() {
-  const request = ++progressRequest
   progressError.value = ''
   try {
     const result = await getProgress(paperId)
-    if (request !== progressRequest) return
-    progress.value = { lastPage: result.lastPage ?? 1, status: result.status ?? 'UNREAD' }
+    progress.value = result
+    const target = Number(route.query.page)
+    const explicitPage = Number.isInteger(target) && target > 0 && target <= pageCount.value
+    if (!explicitPage && currentPage.value === 1 && result.lastPage > 1 && result.lastPage <= pageCount.value) {
+      await viewer.value?.goToInitialCitation({ pageNo: result.lastPage })
+    }
     progressLoaded.value = true
+    scheduleProgress()
   } catch (failure) {
-    if (request === progressRequest) progressError.value = failure.message
+    progressError.value = failure.message
   }
 }
 
-async function persistProgress(data) {
-  const request = ++progressRequest
+// 串行写入，快速翻页时只保留最后一次待保存的进度。
+async function persistProgress() {
+  clearTimeout(progressTimer)
+  progressTimer = null
+  if (!progressLoaded.value || !currentPage.value || session.value?.user.id !== readerId) return
+  const data = { lastPage: currentPage.value, status: progress.value.status }
+  queuedProgress = data
+  if (progressSaving.value) return
   progressSaving.value = true
-  progressError.value = ''
   try {
-    const result = await saveProgress(paperId, data)
-    if (request !== progressRequest) return
-    progress.value = { lastPage: result.lastPage, status: result.status }
+    while (queuedProgress && session.value?.user.id === readerId) {
+      const next = queuedProgress
+      queuedProgress = null
+      progressError.value = ''
+      const saved = await saveProgress(paperId, next)
+      progress.value.updatedAt = saved.updatedAt
+      progress.value.lastPage = next.lastPage
+    }
   } catch (failure) {
-    if (request !== progressRequest) progressError.value = failure.message
+    progressError.value = failure.message
   } finally {
-    if (request === progressRequest) progressSaving.value = false
+    progressSaving.value = false
+    if (queuedProgress && session.value?.user.id === readerId) persistProgress()
   }
-}
-
-function nextStatusOnPageChange() {
-  return progress.value.status === 'UNREAD' ? 'READING' : progress.value.status
 }
 
 function changeStatus(status) {
-  if (status === progress.value.status) return
-  persistProgress({ lastPage: currentPage.value || progress.value.lastPage || 1, status })
+  progress.value.status = status
+  persistProgress()
+}
+
+function scheduleProgress() {
+  clearTimeout(progressTimer)
+  progressTimer = null
+  if (!progressLoaded.value || !currentPage.value) return
+  const started = progress.value.status === 'UNREAD' && (!progress.value.updatedAt || currentPage.value !== progress.value.lastPage)
+  if (started) progress.value.status = 'READING'
+  if (started || currentPage.value !== progress.value.lastPage || progressSaving.value) {
+    progressTimer = setTimeout(persistProgress, 800)
+  }
+}
+
+function retryProgress() {
+  if (progressLoaded.value) persistProgress()
+  else loadProgress()
 }
 
 function flushProgress() {
-  clearTimeout(progressTimer)
-  if (!progressLoaded.value || !currentPage.value || currentPage.value === progress.value.lastPage) return
-  saveProgress(paperId, { lastPage: currentPage.value, status: nextStatusOnPageChange() }).catch(() => {})
+  if (progressTimer || progressError.value) persistProgress()
 }
 
 function explainSelection(payload) {
+  if (!aiReady.value) {
+    ElMessage.info('论文解析和索引完成后即可使用 AI 助手。')
+    return
+  }
   explainRequest.value = payload
   tab.value = 'assistant'
   mobilePanel.value = 'tools'
@@ -219,8 +266,13 @@ function explainSelection(payload) {
 
 function annotationFromSelection(payload) {
   annotationSelection.value = payload
-  tab.value = 'annotations'
-  mobilePanel.value = 'tools'
+  openCategory('annotations')
+}
+
+function collectSelection(selection) {
+  if (selection.kind === 'terms') termSelection.value = selection
+  else questionSelection.value = selection
+  openCategory(selection.kind)
 }
 
 async function exportRecords() {
@@ -236,15 +288,16 @@ async function exportRecords() {
   }
 }
 
-watch(currentPage, (page) => {
-  if (!page || page < 1 || !progressLoaded.value) return
-  clearTimeout(progressTimer)
-  progressTimer = setTimeout(() => {
-    persistProgress({ lastPage: page, status: nextStatusOnPageChange() })
-  }, 2000)
-})
+watch(currentPage, scheduleProgress)
+function saveWhenHidden() {
+  if (document.hidden) flushProgress()
+}
 
-onBeforeUnmount(flushProgress)
+onMounted(() => document.addEventListener('visibilitychange', saveWhenHidden))
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', saveWhenHidden)
+  flushProgress()
+})
 </script>
 
 <template>
@@ -258,8 +311,8 @@ onBeforeUnmount(flushProgress)
       </div>
       <span class="page-count" aria-live="off">{{ pageCount ? (currentPage || 1) + ' / ' + pageCount : '—' }}</span>
       <select
-        v-if="paper" class="progress-status" :value="progress.status" :disabled="progressSaving || !progressLoaded"
-        :aria-label="'阅读状态，当前' + (progressStatusOptions.find((option) => option.value === progress.status)?.label || '未读')"
+        v-if="p1Enabled && paper" class="progress-status" :value="progress.status" :disabled="progressSaving || !progressLoaded"
+        :aria-label="'阅读状态，当前' + progressLabel"
         @change="changeStatus($event.target.value)"
       >
         <option v-for="option in progressStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -283,7 +336,7 @@ onBeforeUnmount(flushProgress)
         </template>
       </el-dropdown>
       <button class="icon-button desktop-outline" :aria-expanded="outlineOpen" aria-label="切换论文目录" @click="outlineOpen = !outlineOpen"><Fold v-if="outlineOpen" /><Expand v-else /></button>
-      <button v-if="paper" class="icon-button" type="button" :disabled="exporting" aria-label="导出个人记录" title="导出个人记录" @click="exportRecords"><Download /></button>
+      <button v-if="p1Enabled && paper" class="icon-button" type="button" :disabled="exporting" aria-label="导出个人记录" title="导出个人记录" @click="exportRecords"><Download /></button>
       <button class="button mobile-button" @click="showOnMobile('outline')">目录</button>
       <button class="button mobile-button" :aria-expanded="mobilePanel === 'tools'" @click="showOnMobile('tools')">AI／笔记</button>
     </header>
@@ -297,7 +350,9 @@ onBeforeUnmount(flushProgress)
     <div v-if="paper && (statusMessage || statusError || retryError || progressError || exportError)" class="reader-status">
       <p v-if="statusError || retryError" role="alert">{{ statusError ? '状态更新失败：' + statusError : retryError }}</p>
       <p v-else-if="statusMessage" role="status">{{ statusMessage }}</p>
-      <p v-if="progressError" role="alert">阅读进度保存失败：{{ progressError }}</p>
+      <p v-if="progressError" role="alert">阅读进度同步失败：{{ progressError }}
+        <button class="button" @click="retryProgress">重试</button>
+      </p>
       <p v-if="exportError" role="alert">导出失败：{{ exportError }}</p>
       <button v-if="statusError" class="button" :disabled="checkingStatus || retrying" @click="refreshStatus">
         {{ checkingStatus ? '检查中…' : '重新检查状态' }}
@@ -318,7 +373,12 @@ onBeforeUnmount(flushProgress)
 
       <ElSplitter class="reader-splitter" lazy>
         <ElSplitterPanel class="pdf-pane" min="40%">
-          <PdfViewer ref="viewer" :paper-id="paperId" :zoom="zoom" @ready="openPdf" @page-change="currentPage = $event" @outline-change="outline = $event" @note-selection="noteFromSelection" @selection-explain="explainSelection" @annotation-selection="annotationFromSelection" />
+          <PdfViewer
+            ref="viewer" :paper-id="paperId" :zoom="zoom"
+            @ready="openPdf" @page-change="currentPage = $event" @outline-change="outline = $event"
+            @note-selection="noteFromSelection" @selection-explain="explainSelection"
+            @annotation-selection="annotationFromSelection" @collect="collectSelection"
+          />
         </ElSplitterPanel>
         <ElSplitterPanel class="tools-pane" size="34%" min="28%">
           <aside class="tools surface" :class="{ 'mobile-visible': mobilePanel === 'tools' }" aria-label="阅读辅助">
@@ -328,34 +388,59 @@ onBeforeUnmount(flushProgress)
                   <span class="tab-label"><MagicStick /> AI 助手</span>
                 </template>
                 <div class="assistant-pane">
-                  <ConversationBar v-model="conversationId" :paper-id="paperId" />
+                  <div :inert="assistantBusy">
+                    <ConversationBar
+                      ref="conversationBar" v-model="conversationId" :paper-id="paperId"
+                      @available="conversationsReady = $event"
+                    />
+                  </div>
                   <p v-if="!aiReady" class="muted assistant-notice">解析和索引完成后可使用 AI 助手。</p>
-                  <AssistantPanel :paper-id="paperId" :conversation-id="conversationId" :ready="aiReady" :page-no="currentPage" :selection-request="explainRequest" @citation="followCitation" @conversation="rememberConversation" @selection-consumed="explainRequest = null" />
+                  <AssistantPanel
+                    :paper-id="paperId" :conversation-id="conversationId" :ready="aiReady && conversationsReady"
+                    :page-no="currentPage" :selection-request="explainRequest"
+                    @created="conversationBar.addConversation($event)" @conversation="rememberConversation"
+                    @busy="assistantBusy = $event" @note-saved="notesPanel?.refreshNotes()"
+                    @citation="followCitation" @selection-consumed="explainRequest = null"
+                  />
                 </div>
               </el-tab-pane>
               <el-tab-pane name="notes" lazy>
                 <template #label>
                   <span class="tab-label"><Notebook /> 笔记</span>
                 </template>
-                <NotesPanel :paper-id="paperId" :current-page="paper.pageCount ? currentPage : 0" :incoming-draft="noteDraft" @page="followCitation" @draft-consumed="noteDraft = null" />
-              </el-tab-pane>
-              <el-tab-pane name="annotations" lazy>
-                <template #label>
-                  <span class="tab-label"><EditPen /> 批注</span>
-                </template>
-                <AnnotationsPanel :paper-id="paperId" :current-page="paper.pageCount ? currentPage : 0" :incoming-selection="annotationSelection" @page="followCitation" @selection-consumed="annotationSelection = null" />
-              </el-tab-pane>
-              <el-tab-pane name="terms" lazy>
-                <template #label>
-                  <span class="tab-label"><Collection /> 术语</span>
-                </template>
-                <TermsPanel :paper-id="paperId" />
-              </el-tab-pane>
-              <el-tab-pane name="questions" lazy>
-                <template #label>
-                  <span class="tab-label"><QuestionFilled /> 问题</span>
-                </template>
-                <QuestionsPanel :paper-id="paperId" @page="followCitation" />
+                <div class="notebook">
+                  <div class="categories" role="group" aria-label="笔记分类">
+                    <button
+                      v-for="item in categories" :key="item.id" type="button"
+                      :aria-pressed="category === item.id" @click="openCategory(item.id)"
+                    >
+                      {{ item.label }}
+                    </button>
+                  </div>
+                  <div class="record-body">
+                    <NotesPanel
+                      v-show="category === 'notes'" ref="notesPanel"
+                      :paper-id="paperId" :current-page="paper.pageCount ? currentPage : 0"
+                      :incoming-draft="noteDraft" @draft-consumed="noteDraft = null" @page="followCitation"
+                    />
+                    <AnnotationsPanel
+                      v-if="visited.has('annotations')" v-show="category === 'annotations'"
+                      :page-count="pageCount" :paper-id="paperId" :current-page="currentPage"
+                      :incoming-selection="annotationSelection" @selection-consumed="annotationSelection = null"
+                      @page="followCitation"
+                    />
+                    <TermsPanel
+                      v-if="visited.has('terms')" v-show="category === 'terms'"
+                      :paper-id="paperId" :incoming-selection="termSelection" @selection-consumed="termSelection = null"
+                    />
+                    <QuestionsPanel
+                      v-if="visited.has('questions')" v-show="category === 'questions'"
+                      :page-count="pageCount" :paper-id="paperId" :current-page="currentPage"
+                      :incoming-selection="questionSelection" @selection-consumed="questionSelection = null"
+                      @page="followCitation"
+                    />
+                  </div>
+                </div>
               </el-tab-pane>
             </el-tabs>
           </aside>
@@ -400,12 +485,62 @@ onBeforeUnmount(flushProgress)
 .reader-splitter :deep(.el-splitter-bar__dragger::before) { width: 1px; transition: background-color 120ms ease; }
 .reader-splitter :deep(.el-splitter-bar__dragger:hover::before) { background-color: #a48566; }
 .reader-splitter :deep(.el-splitter-bar__dragger-active::after) { background-color: var(--accent); opacity: .7; }
-.tools { min-width: 0; min-height: 0; overflow: hidden; background: #fffaf4; }
+.tools { container-type: inline-size; min-width: 0; min-height: 0; overflow: hidden; background: #fffaf4; }
 .reader-tabs { height: 100%; display: flex; flex-direction: column; }
 .reader-tabs :deep(.el-tabs__header) { margin: 0; padding-inline: 12px; flex: none; }
 .reader-tabs :deep(.el-tabs__content), .reader-tabs :deep(.el-tab-pane) { height: 100%; min-height: 0; }
-.reader-tabs :deep(.el-tabs__item) { height: 52px; }
+.reader-tabs :deep(.el-tabs__item) { height: 52px; padding-inline: 8px; }
+.reader-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--line); }
+.reader-tabs :deep(.el-tabs__item) { color: var(--muted); font-size: 15px; }
+.reader-tabs :deep(.el-tabs__item.is-active), .reader-tabs :deep(.el-tabs__item:hover) { color: var(--accent); }
+.notebook { display: flex; flex-direction: column; height: 100%; }
+.categories {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 14px 14px 2px;
+  padding: 3px;
+  background: #f2eade;
+  border-radius: 10px;
+}
+.categories button {
+  border: 0;
+  padding: 7px 2px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: #766658;
+  background: transparent;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.categories button:hover { background: #ffffff70; }
+.categories button[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: 600;
+  background: #fffefa;
+  box-shadow: 0 1px 4px #6146261b;
+}
+.record-body { flex: 1; min-height: 0; }
+.record-body :deep(.record-empty) {
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  padding: clamp(30px, 9vh, 92px) 10px 20px;
+  color: var(--muted);
+  text-align: center;
+}
+.record-body :deep(.record-empty svg) { color: var(--accent); width: 28px; height: 28px; margin-bottom: 5px; }
+.record-body :deep(.record-empty strong) { font: 600 17px var(--display); color: var(--ink); }
+.record-body :deep(.record-empty p) { margin: 0; max-width: 18em; font-size: 13px; line-height: 1.7; }
+.record-body :deep(.field :is(input, textarea, select):focus) { outline: none; border-color: #b28c67; box-shadow: 0 0 0 3px #a47b591b; }
+.record-body :deep(:is(.note, .term, .question)) { background: #fffefa; border-color: var(--line); }
+.record-body :deep(.annotation) { background: #fffefa; }
+@container (max-width: 300px) {
+  .categories { margin-inline: 9px; }
+  .categories button { font-size: 12px; }
+}
 .tab-label { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.reader-tabs :deep(.button.primary) { min-height: 33px; padding: 6px 13px; border-radius: 999px; font-size: 13px; }
+.reader-tabs :deep(.field input), .reader-tabs :deep(.field textarea) { font-weight: 400; font-size: 14px; }
+.reader-tabs :deep(.button) { transition: background-color 150ms ease, border-color 150ms ease; }
 .assistant-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .assistant-pane :deep(.assistant) { flex: 1 1 auto; min-height: 0; height: auto; }
 .assistant-notice { margin: 8px 12px; font-size: 13px; }
@@ -419,17 +554,25 @@ onBeforeUnmount(flushProgress)
   .reader-header { flex-wrap: wrap; }
   .document-title { flex: 1; }
   .outline { display: none; position: absolute; z-index: 2; top: 10px; bottom: 10px; left: 10px; width: min(360px, calc(100% - 22px)); box-shadow: 0 8px 28px #48301835; }
-  .reader-splitter .tools { display: none; flex: none; height: min(66%, 420px); margin-top: 8px; }
+  .reader-splitter .tools { display: none; flex: none; height: min(76%, 540px); margin-top: 8px; }
   .outline.mobile-visible, .reader-splitter .tools.mobile-visible { display: block; }
   .reader-tabs :deep(.el-tabs__item) { height: 42px; }
+  .categories { margin-top: 8px; }
+  .record-body :deep(.record-empty) { padding-top: 26px; }
   .outline-closed .outline.mobile-visible { visibility: visible; opacity: 1; padding: 12px; border: 1px solid var(--line); }
   .desktop-outline { display: none; }
   .mobile-button { display: inline-flex; font-size: 12px; min-height: 32px; padding: 5px 8px; }
 }
 @media (max-width: 590px) {
-  .reader-header { gap: 6px; }
+  .reader-header { gap: 6px; padding: 7px 10px; }
+  .reader-header > a { margin-left: 30px; }
+  .reader-header .mobile-button { border-radius: 999px; padding-inline: 9px; }
   .document-icon { display: none; }
-  .document-title { flex-basis: calc(100% - 40px); }
+  .document-title { flex: 1 1 calc(100% - 210px); }
+  .reader-header .mobile-button { order: -1; }
+  .reader-header > a, .document-title { order: -2; }
+  .page-count { margin-left: auto; }
+  .reader-header > [aria-label="导出个人记录"] { margin-right: auto; }
   .document-title p { display: none; }
 }
 </style>

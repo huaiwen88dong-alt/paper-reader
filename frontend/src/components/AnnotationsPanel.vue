@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
-import { Plus } from '@element-plus/icons-vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Plus, EditPen } from '@element-plus/icons-vue'
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from '../api/annotations'
 import { formatDate } from '../format'
 
-const props = defineProps({ paperId: String, currentPage: Number, incomingSelection: Object })
+const props = defineProps({ pageCount: Number, paperId: String, currentPage: Number, incomingSelection: Object })
 const emit = defineEmits(['page', 'selection-consumed'])
 
 const colorOptions = [
@@ -27,6 +28,7 @@ const loading = ref(false)
 const pending = ref(false)
 const error = ref('')
 
+const listArea = ref(null)
 const showForm = ref(false)
 const formContent = ref('')
 const formColor = ref('yellow')
@@ -76,12 +78,19 @@ async function load() {
   }
 }
 
-function openForm() {
+function openForm(selection) {
+  if (showForm.value && formContent.value.trim()) {
+    ElMessage.info('当前批注尚未保存，已保留你的内容。')
+    return
+  }
   formContent.value = ''
   formColor.value = 'yellow'
-  formQuote.value = ''
-  formPageNo.value = props.currentPage ? String(props.currentPage) : ''
+  formQuote.value = selection?.quote || ''
+  formPageNo.value = String(selection?.pageNo || props.currentPage || '')
   showForm.value = true
+  nextTick(() => {
+    listArea.value.scrollTop = 0
+  })
 }
 
 async function create() {
@@ -98,6 +107,14 @@ async function create() {
   const pageNumber = Number(formPageNo.value)
   if (!Number.isInteger(pageNumber) || pageNumber < 1) {
     error.value = '页码需为正整数。'
+    return
+  }
+  if (props.pageCount && pageNumber > props.pageCount) {
+    error.value = '页码不能超过 ' + props.pageCount + '。'
+    return
+  }
+  if (formQuote.value.length > 8000) {
+    error.value = '引用原文不能超过 8000 字。'
     return
   }
   creating.value = true
@@ -173,11 +190,7 @@ async function remove() {
 
 watch(() => props.incomingSelection, (selection) => {
   if (!selection) return
-  formContent.value = ''
-  formColor.value = 'yellow'
-  formQuote.value = selection.quote || ''
-  formPageNo.value = String(selection.pageNo || '')
-  showForm.value = true
+  openForm(selection)
   emit('selection-consumed')
 }, { immediate: true })
 
@@ -187,30 +200,32 @@ onMounted(load)
 
 <template>
   <div class="annotations">
-    <div class="annotations-list">
+    <div ref="listArea" class="annotations-list">
       <div class="annotations-heading">
-        <h3>批注</h3>
-        <button class="button" @click="openForm"><Plus /> 新建批注</button>
+        <h3>{{ showForm ? '新建批注' : '批注' }}</h3>
+        <button v-if="!showForm" class="button primary" @click="openForm()"><Plus /> 新建批注</button>
       </div>
 
       <form v-if="showForm" class="annotation-form" @submit.prevent="create">
+        <div class="annotation-options">
+          <label class="field">
+            页码
+            <input v-model="formPageNo" type="number" min="1" :max="pageCount || undefined" required :readonly="creating" />
+          </label>
+          <label class="field">
+            颜色
+            <select v-model="formColor" :disabled="creating">
+              <option v-for="option in colorOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </label>
+        </div>
         <label class="field">
-          页码 <span class="field-hint">必填，从 1 开始</span>
-          <input v-model="formPageNo" type="number" min="1" step="1" :readonly="creating" placeholder="如 3" />
+          原文引用
+          <textarea v-model="formQuote" class="quote-input" maxlength="8000" :readonly="creating" placeholder="选填，可从 PDF 划词带入" />
         </label>
         <label class="field">
-          原文引用 <span class="field-hint">选填</span>
-          <textarea v-model="formQuote" maxlength="4000" :readonly="creating" placeholder="选中文本后点击「添加批注」会自动带入" />
-        </label>
-        <label class="field">
-          批注内容 <span class="field-hint">必填，最多 10000 字</span>
-          <textarea v-model="formContent" maxlength="10000" :readonly="creating" placeholder="写下你的批注…" />
-        </label>
-        <label class="field">
-          颜色
-          <select v-model="formColor" :disabled="creating">
-            <option v-for="option in colorOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
+          批注内容
+          <textarea v-model="formContent" required maxlength="10000" :readonly="creating" placeholder="写下你的批注…" />
         </label>
         <div class="button-row">
           <button class="button" type="button" :disabled="creating" @click="showForm = false">取消</button>
@@ -220,14 +235,21 @@ onMounted(load)
 
       <div v-if="loading" class="empty">正在加载批注…</div>
       <div v-else-if="error" class="error" role="alert">{{ error }} <button class="button" @click="load">重试</button></div>
-      <p v-else-if="!items.length" class="empty">还没有批注。</p>
+      <div v-else-if="!items.length && !showForm" class="record-empty">
+        <EditPen aria-hidden="true" />
+        <strong>还没有批注</strong>
+        <p>选中 PDF 中的一段文字，点击「批注」写下想法。</p>
+      </div>
       <template v-else>
         <section v-for="group in grouped" :key="group.pageNo" class="annotation-group">
           <div class="annotation-page">
             <button class="page-link" type="button" @click="emit('page', { pageNo: group.pageNo })">第 {{ group.pageNo }} 页</button>
           </div>
-          <article v-for="item in group.items" :key="item.id" class="annotation">
-            <blockquote v-if="item.quote" class="annotation-quote">{{ item.quote }}</blockquote>
+          <article v-for="item in group.items" :key="item.id" class="annotation" :data-color="item.color">
+            <button
+              v-if="item.quote" type="button" class="annotation-quote" title="定位到原文"
+              @click="emit('page', { pageNo: item.pageNo, excerpt: item.quote })"
+            >{{ item.quote }}</button>
             <textarea v-if="editing?.id === item.id" v-model="editingContent" class="edit-input" maxlength="10000" :readonly="pending" />
             <p v-else class="annotation-content">{{ item.content }}</p>
             <div class="annotation-meta">
@@ -271,9 +293,11 @@ onMounted(load)
 .annotations-heading h3 { margin: 0; font: 700 19px var(--display); }
 .annotation-form { display: grid; gap: 9px; padding: 12px; border: 1px solid #ecdfd0; background: #fbf5ec; border-radius: 11px; margin-bottom: 13px; }
 .annotation-form .field { gap: 5px; }
-.field-hint { color: var(--muted); font-size: 12px; font-weight: 400; }
-.annotation-form textarea { min-height: 60px; }
-.annotation-form .button-row { justify-content: flex-end; }
+.annotation-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.annotation-form .button-row { position: sticky; bottom: -14px; justify-content: flex-end; background: #fbf5ec; padding-block: 8px; gap: 8px; }
+.annotation-form .button { padding: 6px 13px; min-height: 33px; border-radius: 999px; font-size: 13px; }
+.annotation-form .field { min-width: 0; }
+.annotation-form textarea { resize: vertical; line-height: 1.6; }
 .annotation-group { margin-bottom: 13px; }
 .annotation-page { margin-bottom: 6px; }
 .page-link { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; font-size: 13px; font-weight: 600; }
@@ -282,11 +306,22 @@ onMounted(load)
 .annotation[data-color='green'] { border-left-color: #a8d08d; }
 .annotation[data-color='blue'] { border-left-color: #8fb6e0; }
 .annotation[data-color='pink'] { border-left-color: #f2a6c0; }
-.annotation-quote { margin: 0 0 8px; padding: 7px 11px; border-left: 2px solid var(--line); color: var(--muted); font-size: 13px; max-height: 96px; overflow: auto; }
+.annotation-quote:hover { background: #f5e9da; color: var(--ink); }
+.annotation-quote { display: block; width: 100%; background: transparent; text-align: left; border: 0; overflow-wrap: anywhere; margin: 0 0 8px; padding: 7px 11px; border-left: 2px solid var(--line); color: var(--muted); font-size: 13px; max-height: 96px; overflow: auto; }
 .annotation-content { white-space: pre-wrap; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; margin-bottom: 8px; }
 .edit-input { width: 100%; min-height: 76px; margin-bottom: 8px; padding: 8px 10px; background: #fff; border: 1px solid #ded4c8; border-radius: 9px; }
 .annotation-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
 .color-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #d8c9b7; }
 .color-select { padding: 3px 6px; border: 1px solid #e0d1bf; border-radius: 7px; background: #fff; color: #5c432c; font-size: 12px; }
 .annotation .button { font-size: 12px; min-height: 30px; padding: 4px 9px; }
+.annotation-form .quote-input { field-sizing: content; min-height: 72px; max-height: 24vh; line-height: 1.6; resize: none; }
+@media (max-width: 915px), (max-height: 680px) {
+  .annotations-list { padding: 9px 12px; }
+  .annotations-heading { margin-bottom: 7px; }
+  .annotation-form { padding: 9px; gap: 7px; }
+  .annotation-form .field { gap: 3px; }
+  .annotation-form .quote-input { max-height: 78px; }
+  .annotation-form textarea { min-height: 68px; padding-block: 6px; }
+  .annotation-form .button-row { bottom: -9px; padding: 4px 0; }
+}
 </style>

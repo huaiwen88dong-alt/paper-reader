@@ -1,4 +1,5 @@
 <script setup>
+import { p1Enabled } from '../features'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Download, Reading, Star, StarFilled } from '@element-plus/icons-vue'
@@ -6,6 +7,8 @@ import MarkdownIt from 'markdown-it'
 import { session } from '../api/client'
 import { deletePaper, paperFile, retryStage, savePdf } from '../api/papers'
 import { getPreference, savePreference } from '../api/preferences'
+import { createRequestId } from '../api/requestId'
+import { listPaperConversations } from '../api/conversations'
 import { ask, listMessages, paperConversation } from '../api/ai'
 import { usePaper } from '../api/usePaper'
 import { statusText } from '../format'
@@ -32,6 +35,7 @@ const actionError = ref('')
 const pending = ref(false)
 const editOpen = ref(false)
 const preference = ref({ favorite: false, tags: [] })
+const preferenceReady = ref(false)
 const preferenceLoading = ref(false)
 const preferenceError = ref('')
 const preferenceSaving = ref(false)
@@ -39,7 +43,7 @@ const tagInput = ref('')
 const aiReady = computed(() => paper.value?.parseStatus === 'READY' && paper.value.indexStatus === 'READY')
 const overviewLoading = ref(false)
 const overviewError = ref('')
-const overviewContent = ref('')
+const overview = ref(null)
 const overviewGenerating = ref(false)
 let overviewConversationId = ''
 
@@ -49,6 +53,7 @@ async function loadPreference() {
   preferenceError.value = ''
   try {
     preference.value = await getPreference(id)
+    preferenceReady.value = true
   } catch (failure) {
     preferenceError.value = failure.message
   } finally {
@@ -57,7 +62,7 @@ async function loadPreference() {
 }
 
 async function persistPreference(next) {
-  if (preferenceSaving.value) return false
+  if (!preferenceReady.value || preferenceSaving.value) return false
   preferenceSaving.value = true
   preferenceError.value = ''
   try {
@@ -98,36 +103,50 @@ function removeTag(tag) {
   persistPreference({ favorite: preference.value.favorite, tags: preference.value.tags.filter((item) => item !== tag) })
 }
 
-function createClientRequestId() {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return 'overview-' + Date.now() + '-' + Math.random().toString(16).slice(2)
-}
+const overviewRequestId = ref('')
 
 function findOverview(messages) {
   let overview = null
-  let previous = null
   for (const message of messages) {
-    if (message.role === 'ASSISTANT' && (message.mode === 'OVERVIEW' || previous?.mode === 'OVERVIEW')) {
+    if (message.role === 'ASSISTANT' && message.mode === 'OVERVIEW') {
       overview = message
     }
-    previous = message
   }
   return overview
 }
 
+async function conversationOverview(conversationId) {
+  const first = await listMessages(conversationId, { page: 1, pageSize: 100 })
+  const lastPage = Math.ceil(first.total / first.pageSize)
+  for (let page = lastPage; page >= 1; page -= 1) {
+    let history = first
+    if (page > 1) history = await listMessages(conversationId, { page, pageSize: first.pageSize })
+    const message = findOverview(history.items)
+    if (message) return message
+  }
+}
+
 async function loadOverview() {
-  if (!aiReady.value) return
+  if (!aiReady.value || overviewLoading.value) return
   overviewLoading.value = true
   overviewError.value = ''
-  overviewContent.value = ''
   overviewConversationId = ''
   try {
-    const conversation = await paperConversation(id)
-    overviewConversationId = conversation.id
-    let history = await listMessages(conversation.id, { page: 1, pageSize: 100 })
-    const lastPage = Math.max(1, Math.ceil(history.total / 100))
-    if (lastPage > 1) history = await listMessages(conversation.id, { page: lastPage, pageSize: 100 })
-    overviewContent.value = findOverview(history.items)?.content || ''
+    // 会话按最近活动排序，新建空会话后仍需查找之前的概览。
+    let page = 1
+    while (aiReady.value) {
+      const result = await listPaperConversations(id, { page, pageSize: 100 })
+      for (const conversation of result.items) {
+        if (!overviewConversationId) overviewConversationId = conversation.id
+        const message = await conversationOverview(conversation.id)
+        if (message) {
+          overview.value = message
+          return
+        }
+      }
+      if (page * result.pageSize >= result.total) break
+      page += 1
+    }
   } catch (failure) {
     overviewError.value = failure.message
   } finally {
@@ -135,8 +154,18 @@ async function loadOverview() {
   }
 }
 
+function openCitation(item) {
+  router.push({
+    name: 'reader',
+    params: { paperId: id },
+    query: { page: item.pageNo },
+    state: { citationExcerpt: item.excerpt },
+  })
+}
+
 async function generateOverview() {
   if (overviewGenerating.value) return
+  if (!overviewRequestId.value) overviewRequestId.value = createRequestId()
   overviewGenerating.value = true
   overviewError.value = ''
   try {
@@ -146,8 +175,9 @@ async function generateOverview() {
       conversationId = conversation.id
       overviewConversationId = conversationId
     }
-    const result = await ask(conversationId, { mode: 'OVERVIEW', clientRequestId: createClientRequestId() })
-    overviewContent.value = result.assistantMessage?.content || ''
+    const result = await ask(conversationId, { mode: 'OVERVIEW', clientRequestId: overviewRequestId.value })
+    overviewRequestId.value = ''
+    overview.value = result.assistantMessage
   } catch (failure) {
     overviewError.value = failure.message
   } finally {
@@ -155,7 +185,10 @@ async function generateOverview() {
   }
 }
 
-watch(paper, (value) => { if (value) { loadPreference(); loadOverview() } })
+watch(paper, (value) => {
+  if (p1Enabled && value) loadPreference()
+})
+watch(aiReady, loadOverview)
 
 async function downloadPaper() {
   if (pending.value) return
@@ -247,9 +280,9 @@ async function retryProcessing(stage) {
             <dd>{{ paper.pageCount }}</dd>
           </div>
         </dl>
-        <section class="preference" aria-label="收藏与标签">
+        <section v-if="p1Enabled" class="preference" aria-label="收藏与标签">
           <div class="preference-row">
-            <button class="favorite-button" type="button" :disabled="preferenceSaving" :aria-pressed="preference.favorite" @click="toggleFavorite">
+            <button class="favorite-button" type="button" :disabled="!preferenceReady || preferenceSaving" :aria-pressed="preference.favorite" @click="toggleFavorite">
               <StarFilled v-if="preference.favorite" aria-hidden="true" />
               <Star v-else aria-hidden="true" />
               <span>{{ preference.favorite ? '已收藏' : '收藏' }}</span>
@@ -257,14 +290,16 @@ async function retryProcessing(stage) {
             <div class="tags">
               <span v-for="tag in preference.tags" :key="tag" class="tag">
                 {{ tag }}
-                <button type="button" class="tag-remove" :aria-label="'移除标签 ' + tag" :disabled="preferenceSaving" @click="removeTag(tag)">×</button>
+                <button type="button" class="tag-remove" :aria-label="'移除标签 ' + tag" :disabled="!preferenceReady || preferenceSaving" @click="removeTag(tag)">×</button>
               </span>
               <form class="tag-form" @submit.prevent="addTag">
-                <input v-model="tagInput" maxlength="30" placeholder="添加标签后回车" :disabled="preferenceSaving || preference.tags.length >= 10" aria-label="添加标签" />
+                <input v-model="tagInput" maxlength="30" placeholder="添加标签后回车" :disabled="!preferenceReady || preferenceSaving || preference.tags.length >= 10" aria-label="添加标签" />
               </form>
             </div>
           </div>
-          <p v-if="preferenceError" class="error" role="alert">{{ preferenceError }}</p>
+          <p v-if="preferenceError" class="error" role="alert">{{ preferenceError }}
+            <button v-if="!preferenceReady" class="button" @click="loadPreference">重新读取</button>
+          </p>
           <p v-if="preferenceLoading" class="muted preference-loading" role="status">正在读取收藏与标签…</p>
         </section>
         <p v-if="error || paper.parseError || paper.indexError" class="error" role="alert">{{ error || paper.parseError || paper.indexError }}</p>
@@ -283,24 +318,48 @@ async function retryProcessing(stage) {
           <h2>概览</h2>
           <p v-if="overviewLoading" class="muted" role="status">正在读取概览…</p>
           <p v-else-if="overviewError" class="error" role="alert">
-            {{ overviewError }} <button class="button" @click="loadOverview">重新读取</button>
+            {{ overviewError }} <button v-if="!overviewRequestId" class="button" @click="loadOverview">重新读取</button>
           </p>
-          <div v-else-if="overviewContent" class="overview-content" v-html="markdown.render(overviewContent)"></div>
-          <template v-else>
-            <p class="muted">还没有生成概览。</p>
-            <button class="button primary" type="button" :disabled="overviewGenerating" @click="generateOverview">
-              {{ overviewGenerating ? '生成中…' : '生成概览' }}
+          <template v-else-if="overview">
+            <div class="overview-content" v-html="markdown.render(overview.content)"></div>
+            <p v-if="overview.evidenceStatus === 'PARTIAL'" class="muted">仅部分内容有论文证据支持</p>
+            <p v-else-if="overview.evidenceStatus === 'INSUFFICIENT'" class="muted">论文证据不足</p>
+            <button
+              v-for="item in overview.citations" :key="item.id" type="button"
+              class="overview-source" @click="openCitation(item)"
+            >
+              <strong>引用 {{ item.citationNo }} · 第 {{ item.pageNo }} 页</strong>
+              <span>{{ item.excerpt }}</span>
             </button>
           </template>
+          <div v-if="!overviewLoading && !overview && (!overviewError || overviewRequestId)" class="overview-controls">
+            <button class="button primary" type="button" :disabled="overviewGenerating" @click="generateOverview">
+              <span v-if="overviewGenerating">生成中…</span>
+              <span v-else-if="overviewError">重试生成</span>
+              <span v-else>生成概览</span>
+            </button>
+          </div>
         </section>
       </section>
-      <PaperDiscussion v-if="groupId" :key="groupId" :group-id="groupId" :paper-id="id" />
+      <PaperDiscussion
+        v-if="groupId" :key="route.fullPath" :group-id="groupId" :paper-id="id"
+        :comment-id="route.query.comment" :comment-page="Number(route.query.commentPage) || 1"
+      />
       <PaperForm v-model:open="editOpen" :paper="paper" @saved="paper = $event" />
     </template>
   </div>
 </template>
 
 <style scoped>
+.overview-source {
+  display: grid; gap: 4px; width: 100%; margin-top: 10px; padding: 10px 14px;
+  background: #fbf5ed; border: 1px solid var(--line); border-radius: 9px;
+  text-align: left; color: var(--accent); font-size: 13px; transition: background 160ms ease;
+}
+.overview-source:hover { background: #f4e8d8; }
+.overview-source span { color: var(--ink); overflow-wrap: anywhere; line-height: 1.6; }
+.overview-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+.overview-controls .button { border-radius: 999px; }
 .detail { margin-bottom: 21px; padding: clamp(18px, 4vw, 38px); }
 h1 { font: 700 clamp(24px, 4vw, 42px)/1.2 Georgia, var(--display); overflow-wrap: anywhere; margin-bottom: 12px; }
 h2 { font: 700 19px var(--display); margin-bottom: 8px; }

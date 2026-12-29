@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { Plus } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Plus, Notebook } from '@element-plus/icons-vue'
 import { deleteNote, listPaperNotes, noteKind, withLocation } from '../api/notes'
 import { formatDate } from '../format'
 import NoteEditor from './NoteEditor.vue'
@@ -12,6 +13,7 @@ const page = ref(1)
 const total = ref(0)
 const loading = ref(false)
 const pending = ref(false)
+const editor = ref(null)
 const draft = ref(null)
 const newButton = ref(null)
 const removing = ref(null)
@@ -53,6 +55,11 @@ function refreshAfterSave(_note, savedDraft) {
 
 watch(() => props.incomingDraft, (incoming) => {
   if (!incoming || props.readOnly) return
+  if (editor.value?.hasChanges()) {
+    ElMessage.info('当前笔记尚未保存，已保留你的内容。')
+    emit('draft-consumed')
+    return
+  }
   editorTrigger = null
   draft.value = { ...incoming, paperId: props.paperId }
   emit('draft-consumed')
@@ -74,6 +81,12 @@ async function remove() {
   }
 }
 
+function refreshNotes() {
+  if (page.value === 1) load()
+  else page.value = 1
+}
+
+defineExpose({ refreshNotes })
 watch(page, load)
 onMounted(load)
 </script>
@@ -82,12 +95,17 @@ onMounted(load)
   <div class="notes">
     <div v-show="!draft" class="notes-list">
       <div class="notes-heading">
-        <h3>我的笔记</h3>
-        <button v-if="!readOnly" ref="newButton" class="button" @click="edit(null, $event.currentTarget)"><Plus /> 新建笔记</button>
+        <h3>{{ readOnly ? '我的笔记' : '本篇摘记' }}</h3>
+        <button v-if="!readOnly" ref="newButton" class="button primary" @click="edit(null, $event.currentTarget)"><Plus /> 新建笔记</button>
       </div>
       <div v-if="loading" class="empty">正在加载笔记…</div>
       <div v-else-if="error" class="error" role="alert">{{ error }} <button class="button" @click="load">重试</button></div>
-      <p v-else-if="!items.length" class="empty">还没有笔记。</p>
+      <p v-else-if="readOnly && !items.length" class="empty">还没有笔记。</p>
+      <div v-else-if="!items.length" class="record-empty">
+        <Notebook aria-hidden="true" />
+        <strong>还没有摘记</strong>
+        <p>选中原文添加摘录，或把 AI 回答存为笔记。</p>
+      </div>
       <article v-for="item in items" v-else :key="item.id" class="note">
         <h4 v-if="item.title">{{ item.title }}</h4>
         <p>{{ item.content }}</p>
@@ -105,7 +123,7 @@ onMounted(load)
       <el-pagination v-if="total > 20" v-model:current-page="page" :page-size="20" :total="total" layout="prev, pager, next" small />
     </div>
 
-    <NoteEditor v-if="draft" inline :draft="draft" @close="closeEditor" @saved="refreshAfterSave" />
+    <NoteEditor v-if="draft" ref="editor" inline :draft="draft" @close="closeEditor" @saved="refreshAfterSave" />
 
     <el-dialog :model-value="Boolean(removing)" class="paperlark-dialog" title="删除笔记" width="min(420px, calc(100vw - 28px))" align-center append-to-body :show-close="!pending" :close-on-click-modal="!pending" :close-on-press-escape="!pending" @update:model-value="removing = null">
       <p class="muted">删除这条私人笔记？</p>

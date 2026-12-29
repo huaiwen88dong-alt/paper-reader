@@ -1,10 +1,10 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { getGroup } from '../api/groups'
 import { request, session } from '../api/client'
 import { formatDate } from '../format'
 
-const props = defineProps({ groupId: String, paperId: String })
+const props = defineProps({ groupId: String, paperId: String, commentId: String, commentPage: Number })
 const path = '/groups/' + props.groupId + '/papers/' + props.paperId
 const tab = ref('comments')
 const commentText = ref('')
@@ -16,7 +16,7 @@ const mentor = ref(false)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-const page = ref(1)
+const page = ref(props.commentPage || 1)
 const pageSize = 20
 const total = ref(0)
 let requestNumber = 0
@@ -104,6 +104,10 @@ onMounted(async () => {
     const group = await getGroup(props.groupId)
     mentor.value = group.myRole === 'MENTOR'
     await load()
+    if (props.commentId) {
+      await nextTick()
+      document.getElementById('comment-' + props.commentId)?.scrollIntoView({ block: 'center' })
+    }
   } catch (failure) {
     error.value = failure.message
     loading.value = false
@@ -117,7 +121,10 @@ onMounted(async () => {
     <el-tabs v-model="tab" :before-leave="() => !busy">
       <el-tab-pane label="讨论" name="comments">
         <div v-if="!loading && !comments.length" class="empty">还没有评论。</div>
-        <article v-for="item in comments" :key="item.id" class="entry">
+        <article
+          v-for="item in comments" :id="'comment-' + item.id" :key="item.id"
+          class="entry" :class="{ mentioned: item.id === commentId }"
+        >
           <strong>{{ item.authorName }}</strong>
           <time class="muted">{{ formatDate(item.createdAt) }}</time>
           <p v-if="item.parentId" class="muted">回复 #{{ item.parentId }}</p>
@@ -176,6 +183,7 @@ onMounted(async () => {
 .discussion { padding: clamp(16px, 3vw, 27px); }
 h2 { font: 700 24px var(--display); margin-bottom: 7px; }
 .entry { padding: 9px 0 13px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.entry.mentioned { padding-inline: 12px; background: #f8eddd; border-radius: 9px; }
 .entry time { margin-left: 8px; font-size: 12px; }
 .entry p { white-space: pre-wrap; margin: 7px 0; overflow-wrap: anywhere; }
 .entry .button { min-height: 30px; padding: 4px 8px; font-size: 12px; }

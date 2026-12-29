@@ -24,6 +24,12 @@ const comments = []
 const feedback = []
 const conversations = []
 const notes = []
+const progress = new Map()
+const preferences = new Map()
+const questions = []
+const annotations = []
+const terms = []
+const notifications = []
 const answers = new Map()
 let nextId = 1000
 
@@ -90,6 +96,28 @@ function publicPaper(item) {
   return { groupId: item.groupId, paper: getPaper(item.paperId), publishedBy: item.publishedBy, publishedAt: item.publishedAt }
 }
 
+function personalItems(resource) {
+  if (resource === 'questions') return questions
+  if (resource === 'terms') return terms
+  if (resource === 'annotations') return annotations
+}
+
+function exportRecords(paper, userId) {
+  const lines = ['# ' + paper.title, '## 私人笔记']
+  const mine = (item) => item.userId === userId && item.paperId === paper.id
+  for (const note of notes.filter(mine)) lines.push(note.content)
+  lines.push('## 问题')
+  for (const question of questions.filter(mine)) lines.push(question.content)
+  lines.push('## 历史问答')
+  for (const conversation of conversations.filter(mine)) {
+    for (const message of conversation.messages) {
+      lines.push(message.content)
+      for (const citation of message.citations) lines.push('> 第 ' + citation.pageNo + ' 页 · ' + citation.excerpt)
+    }
+  }
+  return new TextEncoder().encode(lines.join('\n\n')).buffer
+}
+
 export async function mockRequest(config) {
   const { method, url, data, params = {} } = config
   const now = new Date().toISOString()
@@ -115,7 +143,43 @@ export async function mockRequest(config) {
   const token = config.headers.Authorization?.slice(7)
   const user = tokens.get(token)
   if (!user) fail('请重新登录。', 401)
-  if (resource === 'users' && id === 'me') return user
+  if (resource === 'users' && id === 'me') {
+    if (method === 'put') {
+      user.displayName = data.displayName
+      for (const member of memberships) {
+        if (member.id === user.id) member.displayName = data.displayName
+      }
+    }
+    return user
+  }
+
+  if (resource === 'notifications') {
+    const mine = notifications.filter((item) => item.userId === user.id)
+    if (!id) return page(mine, params)
+    if (id === 'unread-count') return { count: mine.filter((item) => !item.read).length }
+    if (id === 'read-all') {
+      for (const item of mine) item.read = true
+      return null
+    }
+    const item = find(mine, (item) => item.id === id)
+    item.read = true
+    return item
+  }
+
+  const records = personalItems(resource)
+  if (records) {
+    const record = find(records, (item) => item.id === id && item.userId === user.id)
+    if (method === 'delete') {
+      records.splice(records.indexOf(record), 1)
+      return null
+    }
+    Object.assign(record, data, { updatedAt: now })
+    return { ...record }
+  }
+
+  if (resource === 'papers' && id === 'compare') {
+    fail('本地演示不生成比较结果，请连接真实 AI 服务。', 503)
+  }
 
   if (resource === 'papers' && !id) {
     if (method === 'get') {
@@ -148,6 +212,37 @@ export async function mockRequest(config) {
     }
     if (!paperAccess(paper, user.id)) fail('你无权阅读该论文。', 404)
 
+    const key = user.id + ':' + id
+    if (action === 'progress') {
+      if (method === 'put') {
+        if (data.lastPage < 1 || (paper.pageCount && data.lastPage > paper.pageCount)) fail('页码不合法。')
+        progress.set(key, { paperId: id, ...data, updatedAt: now })
+      }
+      const saved = progress.get(key)
+      if (saved) return { ...saved }
+      return { paperId: id, lastPage: 1, status: 'UNREAD', updatedAt: null }
+    }
+    if (action === 'preference') {
+      if (method === 'put') preferences.set(key, { paperId: id, ...data })
+      return preferences.get(key) || { paperId: id, favorite: false, tags: [] }
+    }
+    if (action === 'reading-export') return exportRecords(paper, user.id)
+    const items = personalItems(action)
+    if (items) {
+      if (method === 'get') {
+        const mine = items.filter((item) => item.paperId === id && item.userId === user.id)
+        if (action === 'terms' && params.q) {
+          const q = params.q.toLowerCase()
+          return page(mine.filter((item) => item.term.toLowerCase().includes(q)), params)
+        }
+        return page(mine, params)
+      }
+      if (data.pageNo && paper.pageCount && data.pageNo > paper.pageCount) fail('页码超出论文范围。')
+      const item = { id: makeId(), userId: user.id, paperId: id, ...data, createdAt: now, updatedAt: now }
+      if (action === 'questions') item.status = 'OPEN'
+      items.unshift(item)
+      return item
+    }
     if (!action && method === 'get') return paper
     if (!action && (method === 'delete' || method === 'patch') && paper.ownerId !== user.id) fail('仅上传者可执行此操作。', 403)
     if (!action && method === 'delete') {
@@ -177,17 +272,19 @@ export async function mockRequest(config) {
       return { parseStatus, pageCount, parseError, indexStatus, indexError, indexVersion }
     }
     if (action === 'parse-retry' || action === 'index-retry') fail('请连接后端服务来重试处理。', 409)
-    if (action === 'conversation') {
-      const existing = conversations.find((item) => item.paperId === id && item.userId === user.id)
-      if (existing) return existing.dto
-      const dto = { id: makeId(), paperId: id, userId: user.id, createdAt: now, updatedAt: now }
-      conversations.push({ ...dto, dto, messages: [] })
+    if (action === 'conversation' || action === 'conversations') {
+      const mine = conversations.filter((item) => item.paperId === id && item.userId === user.id)
+      if (method === 'get') return page(mine.map((item) => item.dto), params)
+      if (action === 'conversation' && mine.length) return mine[0].dto
+      const dto = { id: makeId(), paperId: id, userId: user.id, title: data?.title || null, createdAt: now, updatedAt: now }
+      conversations.unshift({ ...dto, dto, messages: [] })
       return dto
     }
     if (action === 'notes' && method === 'post') {
       if (data.sourceMessageId) {
-        const conversation = conversations.find((item) => item.paperId === id && item.userId === user.id)
-        if (!conversation?.messages.some((item) => item.id === data.sourceMessageId && item.role === 'ASSISTANT')) {
+        const mine = conversations.filter((item) => item.paperId === id && item.userId === user.id)
+        const messages = mine.flatMap((item) => item.messages)
+        if (!messages.some((item) => item.id === data.sourceMessageId && item.role === 'ASSISTANT')) {
           fail('只能保存本论文中自己的助手回答。', 400)
         }
       }
@@ -214,6 +311,16 @@ export async function mockRequest(config) {
     return page(conversations.filter((item) => item.userId === user.id).map((item) => item.dto), params)
   }
 
+  if (resource === 'conversations' && id && !action) {
+    const item = find(conversations, (item) => item.id === id && item.userId === user.id)
+    if (method === 'delete') {
+      conversations.splice(conversations.indexOf(item), 1)
+      return null
+    }
+    Object.assign(item.dto, data, { updatedAt: now })
+    return item.dto
+  }
+
   if (resource === 'conversations' && action === 'messages') {
     const conversation = find(conversations, (item) => item.id === id && item.userId === user.id)
     if (method === 'get') return page(conversation.messages, params)
@@ -226,9 +333,10 @@ export async function mockRequest(config) {
       if (previous.input !== JSON.stringify(data)) fail('同一请求编号的输入必须一致。', 409)
       return previous.result
     }
-    const message = { conversationId: id, createdAt: now }
+    const prompts = { METHOD: '提炼核心方法', INNOVATION: '归纳创新点', PREREQUISITES: '整理前置知识', OVERVIEW: '生成论文概览' }
+    const message = { mode: data.mode, conversationId: id, createdAt: now }
     const userMessage = {
-      ...message, id: makeId(), role: 'USER', content: data.question || '生成论文概览', citations: [], evidenceStatus: null,
+      ...message, id: makeId(), role: 'USER', content: data.question || data.selectedText || prompts[data.mode], citations: [], evidenceStatus: null,
     }
     const item = catalog.get(paper.id)
     const supported = data.mode === 'OVERVIEW' && Boolean(item)
@@ -275,6 +383,23 @@ export async function mockRequest(config) {
 
     const member = membership(id, user.id)
     if (!member) fail('你无权访问该课题组。', 404)
+    if (action === 'reading-list') {
+      const list = []
+      for (const entry of publications) {
+        if (entry.groupId !== id || entry.withdrawn) continue
+        const members = []
+        for (const person of memberships) {
+          if (person.groupId !== id) continue
+          const state = progress.get(person.id + ':' + entry.paperId)
+          members.push({
+            userId: person.id, displayName: person.displayName,
+            status: state?.status || 'UNREAD', lastPage: state?.lastPage || 1,
+          })
+        }
+        list.push({ paperId: entry.paperId, title: getPaper(entry.paperId).title, members })
+      }
+      return page(list, params)
+    }
     if (!action) {
       return { ...find(groups, (item) => item.id === id), myRole: member.role }
     }
@@ -320,6 +445,14 @@ export async function mockRequest(config) {
           parentId: data.parentId || null, content: data.content, deleted: false, createdAt: now,
         }
         comments.push(comment)
+        const mentions = data.content.match(/@[\w-]+/g) || []
+        for (const person of memberships) {
+          if (person.groupId !== id || person.id === user.id || !mentions.includes('@' + person.username)) continue
+          notifications.unshift({
+            id: makeId(), userId: person.id, kind: 'MENTION', sourceType: 'COMMENT', sourceId: comment.id,
+            content: user.displayName + ' 提到了你：' + data.content, read: false, createdAt: now,
+          })
+        }
         return comment
       }
       if (groupAction === 'feedback') {

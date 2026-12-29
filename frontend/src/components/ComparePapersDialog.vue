@@ -1,14 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Reading } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
+import { createRequestId } from '../api/requestId'
 import { comparePapers } from '../api/compare'
 
 const props = defineProps({
   papers: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['update:open'])
 const open = defineModel('open', { type: Boolean, default: false })
 
 const router = useRouter()
@@ -16,6 +16,13 @@ const question = ref('')
 const pending = ref(false)
 const error = ref('')
 const result = ref(null)
+let requestId = ''
+
+watch([() => question.value.trim(), () => props.papers.map(paper => paper.id).join(',')], () => {
+  requestId = ''
+  error.value = ''
+  result.value = null
+})
 
 const markdown = new MarkdownIt({ html: false }).disable('image')
 markdown.validateLink = (url) => /^https?:\/\//i.test(url)
@@ -37,32 +44,21 @@ const evidenceLabel = computed(() => {
   return ''
 })
 
-function createRequestId() {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 0x0f) | 0x40
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  let id = ''
-  for (let index = 0; index < bytes.length; index += 1) {
-    if (index === 4 || index === 6 || index === 8 || index === 10) id += '-'
-    id += bytes[index].toString(16).padStart(2, '0')
-  }
-  return id
-}
 
 async function submit() {
-  if (pending.value) return
+  if (!canSubmit.value) return
   const text = question.value.trim()
-  if (!text || !allReady.value) return
+  if (!requestId) requestId = createRequestId()
   pending.value = true
   error.value = ''
   result.value = null
   try {
     result.value = await comparePapers({
-      clientRequestId: createRequestId(),
+      clientRequestId: requestId,
       paperIds: props.papers.map((paper) => paper.id),
       question: text,
     })
+    requestId = ''
   } catch (failure) {
     error.value = failure.message
   } finally {
@@ -71,7 +67,7 @@ async function submit() {
 }
 
 function followCitation(item) {
-  emit('update:open', false)
+  open.value = false
   router.push({ name: 'reader', params: { paperId: item.paperId }, query: { page: item.pageNo } })
 }
 </script>
@@ -92,20 +88,16 @@ function followCitation(item) {
         <p v-if="!allReady" class="muted notice">参与比较的论文需全部完成解析与索引后才能提交。</p>
       </div>
 
-      <form class="compare-form" @submit.prevent="submit">
+      <form id="compare-form" class="compare-form" @submit.prevent="submit">
         <label class="field">
           比较问题
           <textarea v-model="question" class="input" maxlength="4000" aria-label="输入比较问题" placeholder="例如：这几篇论文在方法上有哪些异同？" :disabled="pending" />
         </label>
-        <div class="button-row">
-          <button class="button primary" type="submit" :disabled="!canSubmit">{{ pending ? '生成中…' : '开始比较' }}</button>
-        </div>
       </form>
 
       <div v-if="pending" class="compare-result empty" role="status">正在比较并生成回答…</div>
       <div v-else-if="error" class="compare-result">
         <p class="error" role="alert">{{ error }}</p>
-        <button class="button" :disabled="!allReady" @click="submit">重试</button>
       </div>
       <div v-else-if="result" class="compare-result">
         <div class="answer" v-html="markdown.render(result.answer)"></div>
@@ -125,7 +117,12 @@ function followCitation(item) {
       </div>
     </div>
     <template #footer>
-      <button class="button" type="button" :disabled="pending" @click="emit('update:open', false)">关闭</button>
+      <button class="button" type="button" :disabled="pending" @click="open = false">关闭</button>
+      <button class="button primary" type="submit" form="compare-form" :disabled="!canSubmit">
+        <span v-if="pending">生成中…</span>
+        <span v-else-if="error">重试比较</span>
+        <span v-else>开始比较</span>
+      </button>
     </template>
   </el-dialog>
 </template>
@@ -140,7 +137,7 @@ function followCitation(item) {
 .paper-ready { flex: none; font-size: 12px; padding: 2px 7px; border-radius: 999px; background: #f5f1eb; color: #9a7a58; }
 .paper-ready.ok { background: #e9f2e4; color: #4d7a34; }
 .notice { margin: 0; font-size: 12px; }
-.compare-form .button-row { justify-content: flex-end; }
+.compare-form { display: grid; gap: 10px; }
 .compare-result { border-top: 1px solid var(--line); padding-top: 14px; }
 .answer { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .answer :deep(p) { margin-bottom: 8px; }

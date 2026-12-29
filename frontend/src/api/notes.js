@@ -72,6 +72,7 @@ export async function deleteNote(note) {
 }
 
 export function noteKind(note, location) {
+  if (note.type === 'QUESTION') return '问题笔记'
   if (note.type === 'READING_CARD') return '阅读卡片'
   if (note.sourceMessageId) return 'AI 总结'
   return location?.kind === 'excerpt' ? '阅读摘录' : '个人思考'

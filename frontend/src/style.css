@@ -191,6 +191,7 @@ textarea { resize: vertical; min-height: 84px; }
   .rail-notification { justify-content: center; width: 36px; padding: 0; }
   .rail-profile .rail-label, .rail-notification .rail-label, .rail-toggle, .rail-toggle .rail-label { display: none; }
   .reader-shell .rail-toggle { display: flex; justify-content: center; width: 32px; min-height: 40px; padding: 0; }
+  .reader-shell .show-rail { top: 8px; }
   .reader-shell :is(.rail-toggle, .show-rail) svg { transform: rotate(90deg); }
   .reader-shell.rail-open .reader { height: calc(100dvh - var(--mobile-nav-height)); }
 }

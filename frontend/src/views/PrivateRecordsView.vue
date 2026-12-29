@@ -1,4 +1,5 @@
 <script setup>
+import { p1Enabled } from '../features'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowRight, Download } from '@element-plus/icons-vue'
@@ -18,6 +19,8 @@ const records = ref(new Map(privateRecordLinks().map((record) => [record.paperId
 for (const id of recentPaperIds()) {
   if (!records.value.has(id)) records.value.set(id, { paperId: id, title: '论文 #' + id })
 }
+const history = ref([])
+const conversationId = ref('')
 const selected = computed(() => records.value.get(paperId))
 const loading = ref(true)
 const error = ref('')
@@ -46,11 +49,12 @@ async function loadRecords() {
   error.value = ''
   try {
     const conversations = await loadPages(listConversations)
+    history.value = conversations.filter((item) => item.paperId === paperId)
+    conversationId.value = history.value[0]?.id || ''
     for (const item of conversations) {
       const previous = records.value.get(item.paperId)
       records.value.set(item.paperId, {
         paperId: item.paperId, title: previous?.title || '论文 #' + item.paperId,
-        conversationId: item.id,
       })
     }
   } catch (failure) {
@@ -70,7 +74,7 @@ onMounted(loadRecords)
     <p v-if="loading" class="muted" role="status">正在读取私人历史…</p>
     <p v-if="error" class="error" role="alert">{{ error }} <button class="button" @click="loadRecords">重试</button></p>
     <div v-if="paperId && !loading" class="records-actions">
-      <button class="button" type="button" :disabled="exporting" @click="exportRecords"><Download /> {{ exporting ? '导出中…' : '导出个人记录' }}</button>
+      <button v-if="p1Enabled" class="button" type="button" :disabled="exporting" @click="exportRecords"><Download /> {{ exporting ? '导出中…' : '导出个人记录' }}</button>
       <p v-if="exportError" class="error" role="alert">{{ exportError }}</p>
     </div>
     <section v-if="paperId && !loading" class="surface saved-records" aria-label="私人记录">
@@ -79,9 +83,16 @@ onMounted(loadRecords)
           <NotesPanel :paper-id="paperId" read-only />
         </el-tab-pane>
         <el-tab-pane label="历史问答" name="conversation" lazy>
-          <AssistantPanel :paper-id="paperId" :saved-conversation-id="selected?.conversationId" read-only />
+          <div class="history">
+            <select v-if="history.length > 1" v-model="conversationId" class="input" aria-label="选择历史会话">
+              <option v-for="item in history" :key="item.id" :value="item.id">
+                {{ item.title || '会话 #' + item.id }}
+              </option>
+            </select>
+            <AssistantPanel :key="conversationId" :paper-id="paperId" :saved-conversation-id="conversationId" read-only />
+          </div>
         </el-tab-pane>
-        <el-tab-pane label="待解决问题" name="questions" lazy>
+        <el-tab-pane v-if="p1Enabled" label="待解决问题" name="questions" lazy>
           <QuestionsPanel :paper-id="paperId" @page="openQuestionPage" />
         </el-tab-pane>
       </el-tabs>
@@ -98,6 +109,8 @@ onMounted(loadRecords)
 </template>
 
 <style scoped>
+.history { height: 100%; display: flex; flex-direction: column; }
+.history select { margin: 12px 16px 0; width: calc(100% - 32px); }
 .records-view { padding-top: 24px; }
 h1 { margin: 18px 0; font: 700 clamp(24px, 4vw, 40px)/1.25 Georgia, var(--display); overflow-wrap: anywhere; }
 .record-list { display: grid; gap: 10px; max-width: 780px; margin: 0; padding: 0; list-style: none; }
