@@ -39,5 +39,8 @@ storage/
 # Workspace Maven dependency cache
 .m2-cache/
 
+# Agent tool-local memory / workspace state
+.workbuddy/
+
 /.local-dev/
 __pycache__/
