@@ -17,6 +17,14 @@ class PaperLifecycleApiTest extends PaperApiFixture {
     @MockitoBean PlatformTransactionManager manager;
     static final String PATH = "/api/v1/papers/2";
 
+    @Test void rejectsReferencedPaperBeforeClosingIndexOrRemovingVectors() throws Exception {
+        state(1,"READY","READY");
+        when(papers.hasReferences(2)).thenReturn(true);
+        mvc.perform(delete(PATH).header("Authorization",authorization)).andExpect(status().isConflict());
+        verify(papers,never()).closeIndex(anyLong(),anyLong());
+        verifyNoInteractions(worker);
+    }
+
     @Test void checksReferencesAgainAfterNetworkCall() throws Exception {
         state(1,"READY","FAILED");
         when(papers.hasReferences(2)).thenReturn(false,true);

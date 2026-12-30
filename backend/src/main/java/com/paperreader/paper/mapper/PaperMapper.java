@@ -39,6 +39,9 @@ public interface PaperMapper {
         SELECT EXISTS(SELECT 1 FROM group_papers WHERE paper_id=#{id})
             OR EXISTS(SELECT 1 FROM conversations WHERE paper_id=#{id})
             OR EXISTS(SELECT 1 FROM notes WHERE paper_id=#{id})
+            OR EXISTS(SELECT 1 FROM reading_progress WHERE paper_id=#{id})
+            OR EXISTS(SELECT 1 FROM learning_questions WHERE paper_id=#{id})
+            OR EXISTS(SELECT 1 FROM paper_preferences WHERE paper_id=#{id})
         """)
     boolean hasReferences(long id);
 
@@ -69,6 +72,9 @@ public interface PaperMapper {
     String FILTER=" WHERE " + ACCESS + " AND (#{scope}='all' OR p.owner_id=#{userId}) AND (#{q} IS NULL OR p.title LIKE #{q} OR p.abstract_text LIKE #{q} OR p.authors LIKE #{q} OR p.keywords LIKE #{q})";
     @Select("SELECT " + COLUMNS + " FROM papers p WHERE p.id=#{paperId} AND " + ACCESS)
     Paper findAccessible(@Param("paperId") Long paperId,@Param("userId") Long userId);
+
+    @Select("SELECT " + COLUMNS + " FROM papers p WHERE p.id=#{paperId} AND " + ACCESS + " FOR SHARE")
+    Paper lockAccessible(@Param("paperId") long paperId, @Param("userId") long userId);
     @Select("SELECT " + COLUMNS + " FROM papers p" + FILTER + " ORDER BY p.created_at DESC,p.id DESC LIMIT #{limit} OFFSET #{offset}")
     java.util.List<Paper> listAccessible(@Param("userId") Long userId,@Param("scope") String scope,@Param("q") String q,@Param("offset") long offset,@Param("limit") int limit);
     @Select("SELECT COUNT(*) FROM papers p" + FILTER)

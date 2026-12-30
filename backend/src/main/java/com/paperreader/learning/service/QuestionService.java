@@ -9,6 +9,7 @@ import com.paperreader.common.page.PageResult;
 import com.paperreader.common.exception.BusinessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import java.util.Set;
 @Service
@@ -20,12 +21,13 @@ public class QuestionService {
     public QuestionService(LearningMapper mapper, AuthService auth, PaperService papers) {
         this.mapper = mapper; this.auth = auth; this.papers = papers;
     }
+    @Transactional
     public QuestionResponse create(String userId, String paperId, CreateQuestionRequest body) {
         auth.currentUser(userId);
         long uid = id(userId), pid = id(paperId);
-        papers.detail(userId, paperId);
+        Integer pages = papers.forRecord(uid, pid).pageCount();
         if (body.content() == null || body.content().isBlank() || body.content().length() > 4000) throw error(400, 40001, "问题内容不合法");
-        if (body.pageNo() != null && body.pageNo() < 1) throw error(400, 40001, "页码不合法");
+        checkPage(body.pageNo(), pages);
         Question q = new Question(); q.userId = uid; q.paperId = pid; q.content = body.content();
         q.status = "OPEN"; q.pageNo = body.pageNo();
         q.createdAt = LocalDateTime.now(ZoneOffset.UTC); q.updatedAt = q.createdAt;
@@ -45,14 +47,20 @@ public class QuestionService {
         Question q = owned(userId, questionId);
         if (body.content() != null && (body.content().isBlank() || body.content().length() > 4000)) throw error(400, 40001, "问题内容不合法");
         if (body.status() != null && !STATUS.contains(body.status())) throw error(400, 40001, "问题状态不合法");
-        if (body.pageNo() != null && body.pageNo() < 1) throw error(400, 40001, "页码不合法");
-        if (body.content() == null && body.status() == null && body.pageNo() == null) return QuestionResponse.from(q);
+        if (body.pageNo() != null) {
+            checkPage(body.pageNo(), papers.detail(userId, q.paperId.toString()).pageCount());
+        }
+        if (body.content() == null && body.status() == null && !body.isPageProvided()) return QuestionResponse.from(q);
         mapper.updateQuestion(q.id, q.userId, body, LocalDateTime.now(ZoneOffset.UTC));
         return QuestionResponse.from(owned(userId, questionId));
     }
     public void delete(String userId, String questionId) {
         Question q = owned(userId, questionId);
         mapper.deleteQuestion(q.id, q.userId);
+    }
+    private void checkPage(Integer page, Integer pages) {
+        if (page != null && (page < 1 || pages == null || page > pages))
+            throw error(400, 40001, "页码不合法");
     }
     private Question owned(String userId, String questionId) {
         auth.currentUser(userId);

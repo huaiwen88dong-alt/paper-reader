@@ -15,7 +15,7 @@ public interface LearningMapper {
     List<Question> listQuestions(@Param("paperId") long paperId, @Param("userId") long userId, @Param("status") String status, @Param("offset") long offset, @Param("limit") int limit);
     @Select("<script>SELECT COUNT(*) FROM learning_questions WHERE paper_id=#{paperId} AND user_id=#{userId}<if test='status != null'> AND status=#{status}</if></script>")
     long countQuestions(@Param("paperId") long paperId, @Param("userId") long userId, @Param("status") String status);
-    @Update("UPDATE learning_questions SET content=COALESCE(#{body.content},content),status=COALESCE(#{body.status},status),page_no=COALESCE(#{body.pageNo},page_no),updated_at=#{now} WHERE id=#{id} AND user_id=#{userId}")
+    @Update("UPDATE learning_questions SET content=COALESCE(#{body.content},content),status=COALESCE(#{body.status},status),page_no=IF(#{body.pageProvided},#{body.pageNo,jdbcType=INTEGER},page_no),updated_at=#{now} WHERE id=#{id} AND user_id=#{userId}")
     int updateQuestion(@Param("id") long id, @Param("userId") long userId, @Param("body") com.paperreader.learning.dto.request.UpdateQuestionRequest body, @Param("now") java.time.LocalDateTime now);
     @Delete("DELETE FROM learning_questions WHERE id=#{id} AND user_id=#{userId}")
     int deleteQuestion(@Param("id") long id, @Param("userId") long userId);
@@ -27,16 +27,27 @@ public interface LearningMapper {
     int upsertPreference(Preference p);
 
     // ---- 记录导出 F13 ----
-    @Select("SELECT title FROM papers WHERE id=#{paperId}")
-    String paperTitle(long paperId);
-    @Select("SELECT (SELECT COUNT(*) FROM notes WHERE paper_id=#{paperId} AND user_id=#{userId}) + (SELECT COUNT(*) FROM learning_questions WHERE paper_id=#{paperId} AND user_id=#{userId}) + (SELECT COUNT(*) FROM conversations WHERE paper_id=#{paperId} AND user_id=#{userId})")
-    long exportRecordCount(@Param("paperId") long paperId, @Param("userId") long userId);
+    @Select("SELECT title FROM papers p WHERE p.id=#{paperId} AND " + com.paperreader.paper.mapper.PaperMapper.ACCESS)
+    String paperTitle(@Param("paperId") long paperId, @Param("userId") long userId);
     @Select("SELECT type,title,content,page_no,updated_at FROM notes WHERE paper_id=#{paperId} AND user_id=#{userId} ORDER BY created_at ASC,id ASC")
     List<Map<String,Object>> exportNotes(@Param("paperId") long paperId, @Param("userId") long userId);
     @Select("SELECT content,status,page_no FROM learning_questions WHERE paper_id=#{paperId} AND user_id=#{userId} ORDER BY created_at ASC,id ASC")
     List<Map<String,Object>> exportQuestions(@Param("paperId") long paperId, @Param("userId") long userId);
-    @Select("SELECT u.content AS question, a.content AS answer, a.evidence_status, a.id AS aid FROM messages u JOIN messages a ON a.reply_to_message_id=u.id WHERE u.conversation_id IN (SELECT id FROM conversations WHERE paper_id=#{paperId} AND user_id=#{userId}) AND u.request_status='SUCCEEDED' ORDER BY u.created_at ASC,u.id ASC")
+    String SUCCESSFUL_PAIRS = """
+        FROM conversations v
+        JOIN messages u ON u.conversation_id=v.id AND u.role='USER' AND u.request_status='SUCCEEDED'
+        JOIN messages a ON a.conversation_id=v.id AND a.reply_to_message_id=u.id AND a.role='ASSISTANT'
+        """;
+    String SCOPE = " WHERE v.paper_id=#{paperId} AND v.user_id=#{userId} ";
+
+    @Select("SELECT u.content AS question, a.content AS answer, a.id AS aid "
+            + SUCCESSFUL_PAIRS + SCOPE + "ORDER BY u.created_at,u.id")
     List<Map<String,Object>> exportPairs(@Param("paperId") long paperId, @Param("userId") long userId);
-    @Select("SELECT c.citation_no, pp.page_no, c.excerpt FROM message_citations c JOIN paper_pages pp ON pp.id=c.paper_page_id WHERE c.message_id=#{messageId} ORDER BY c.citation_no")
-    List<Map<String,Object>> exportCitations(long messageId);
+
+    @Select("SELECT c.message_id, c.citation_no, pp.page_no, c.excerpt " + SUCCESSFUL_PAIRS + """
+        JOIN message_citations c ON c.message_id=a.id
+        JOIN paper_pages pp ON pp.id=c.paper_page_id AND pp.paper_id=v.paper_id
+        JOIN paper_chunks pc ON pc.id=c.chunk_id AND pc.paper_page_id=pp.id AND pc.paper_id=v.paper_id
+        """ + SCOPE + "ORDER BY c.message_id,c.citation_no")
+    List<Map<String,Object>> exportCitations(@Param("paperId") long paperId, @Param("userId") long userId);
 }

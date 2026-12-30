@@ -18,7 +18,7 @@ class NoteServiceTest {
     @Test void createsWithDefaultTypeAndGeneratedId(){
         when(mapper.insert(any())).thenAnswer(i->{Note n=i.getArgument(0);n.id=3L;return 1;});
         var result=service.create("1","2",new CreateNoteRequest(null,null,"正文",null,null));
-        assertEquals("3",result.id());assertEquals("GENERAL",result.type());verify(papers).detail("1","2");
+        assertEquals("3",result.id());assertEquals("GENERAL",result.type());verify(papers).forRecord(1L,2L);
     }
     @Test void listingHistoryDoesNotRequireCurrentPaperAccess(){
         when(mapper.list(2L,1L,0L,20)).thenReturn(List.of(note()));when(mapper.count(2L,1L)).thenReturn(1L);
@@ -43,7 +43,7 @@ class NoteServiceTest {
         verify(mapper,never()).insert(any());
     }
     @Test void inaccessiblePaperCannotCreate(){
-        when(papers.detail("1","2")).thenThrow(new BusinessException(org.springframework.http.HttpStatus.NOT_FOUND,40401,"论文不存在"));
+        when(papers.forRecord(1L,2L)).thenThrow(new BusinessException(org.springframework.http.HttpStatus.NOT_FOUND,40401,"论文不存在"));
         assertThrows(BusinessException.class,()->service.create("1","2",new CreateNoteRequest(null,null,"正文",null,null)));
         verifyNoInteractions(mapper);
     }

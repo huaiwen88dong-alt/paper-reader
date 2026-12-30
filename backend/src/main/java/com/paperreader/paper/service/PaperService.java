@@ -125,6 +125,13 @@ public class PaperService {
         if (paper == null || deleting.contains(id)) throw error(404,40401,"论文不存在");
         return paper;
     }
+    // 与删除前的 FOR UPDATE 互斥；调用方在同一短事务中完成授权检查和写入。
+    public PaperResponse forRecord(long userId, long paperId) {
+        Paper paper = papers.lockAccessible(paperId, userId);
+        if (paper == null || deleting.contains(paperId)) throw error(404,40401,"论文不存在");
+        return PaperResponse.from(paper);
+    }
+
     // V1 单实例，删除期间阻止新的论文访问和重试。
     private final Set<Long> deleting = java.util.concurrent.ConcurrentHashMap.newKeySet();
 

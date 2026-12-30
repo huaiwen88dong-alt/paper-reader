@@ -8,6 +8,7 @@ import com.paperreader.progress.dto.response.ProgressResponse;
 import com.paperreader.common.exception.BusinessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import java.util.Set;
 @Service
@@ -25,12 +26,13 @@ public class ProgressService {
         Progress p = progress.find(uid, pid);
         return p == null ? ProgressResponse.empty(paperId) : ProgressResponse.from(p);
     }
+    @Transactional
     public ProgressResponse save(String userId, String paperId, UpdateProgressRequest body) {
         auth.currentUser(userId);
         long uid = id(userId), pid = id(paperId);
         // 记录阅读进度需要当前论文访问权；已撤回论文不可再更新进度。
-        papers.detail(userId, paperId);
-        if (body.lastPage() == null || body.lastPage() < 1) throw error(400, 40001, "页码不合法");
+        Integer pages = papers.forRecord(uid, pid).pageCount();
+        if (body.lastPage() == null || body.lastPage() < 1 || pages == null || body.lastPage() > pages) throw error(400, 40001, "页码不合法");
         if (body.status() == null || !STATUS.contains(body.status())) throw error(400, 40001, "进度状态不合法");
         Progress p = new Progress(); p.userId = uid; p.paperId = pid;
         p.lastPage = body.lastPage(); p.status = body.status();

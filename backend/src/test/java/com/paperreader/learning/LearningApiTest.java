@@ -41,7 +41,7 @@ class LearningApiTest {
                 JwtClaimsSet.builder().issuer("paper-reader").subject("1").issuedAt(now).expiresAt(now.plusSeconds(600)).build())).getTokenValue();
         when(users.findById(1L)).thenReturn(new User(1L,"student","unused-hash","学生",LocalDateTime.now()));
     }
-    void allowPaper(){var now=LocalDateTime.now();when(papers.findAccessible(2L,1L)).thenReturn(new Paper(2L,9L,"论文",null,null,null,"a.pdf","key",5,10,"READY",null,"READY",null,1,now,now));}
+    void allowPaper(){var now=LocalDateTime.now();when(papers.lockAccessible(2L,1L)).thenReturn(new Paper(2L,9L,"论文",null,null,null,"a.pdf","key",5,10,"READY",null,"READY",null,1,now,now));}
     Question question(){Question q=new Question();q.id=3L;q.userId=1L;q.paperId=2L;q.content="如何理解这个方法？";q.status="OPEN";q.createdAt=LocalDateTime.now();q.updatedAt=q.createdAt;return q;}
     @Test void createQuestionDefaultsOpenAndRequiresAccess() throws Exception {
         allowPaper();when(learning.insertQuestion(any())).thenAnswer(i->{Question q=i.getArgument(0);q.id=3L;return 1;});
@@ -88,11 +88,10 @@ class LearningApiTest {
                 .andExpect(status().isBadRequest());
     }
     @Test void exportReturnsMarkdownOfOwnRecords() throws Exception {
-        when(learning.paperTitle(2L)).thenReturn("我的论文");
-        when(learning.exportRecordCount(2L,1L)).thenReturn(1L);
+        when(learning.paperTitle(2L,1L)).thenReturn("我的论文");
         when(learning.exportNotes(2L,1L)).thenReturn(List.of(Map.of("type","GENERAL","page_no",3,"title","标题","content","笔记内容")));
         when(learning.exportPairs(2L,1L)).thenReturn(List.of(Map.of("question","问题","answer","答案","aid",7L)));
-        when(learning.exportCitations(7L)).thenReturn(List.of(Map.of("citation_no",1,"page_no",2,"excerpt","原文片段")));
+        when(learning.exportCitations(2L,1L)).thenReturn(List.of(Map.of("message_id",7L,"citation_no",1,"page_no",2,"excerpt","原文片段")));
         when(learning.exportQuestions(2L,1L)).thenReturn(List.of(Map.of("status","OPEN","content","待解决","page_no",1)));
         mvc.perform(get("/api/v1/papers/2/reading-export").header("Authorization",authorization))
                 .andExpect(status().isOk()).andExpect(content().contentTypeCompatibleWith("text/markdown"))
@@ -100,8 +99,6 @@ class LearningApiTest {
                 .andExpect(content().string(containsString("待解决")));
     }
     @Test void exportWithoutRecordsIs404() throws Exception {
-        when(learning.paperTitle(2L)).thenReturn("我的论文");
-        when(learning.exportRecordCount(2L,1L)).thenReturn(0L);
         mvc.perform(get("/api/v1/papers/2/reading-export").header("Authorization",authorization))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(40401));
     }

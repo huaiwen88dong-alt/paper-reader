@@ -10,6 +10,7 @@ import com.paperreader.learning.dto.response.PreferenceResponse;
 import com.paperreader.common.exception.BusinessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import java.util.List;
 @Service
@@ -27,10 +28,11 @@ public class PreferenceService {
         Preference p = mapper.findPreference(uid, pid);
         return p == null ? PreferenceResponse.empty(paperId) : PreferenceResponse.from(p, parseTags(p.tags));
     }
+    @Transactional
     public PreferenceResponse save(String userId, String paperId, UpdatePreferenceRequest body) {
         auth.currentUser(userId);
         long uid = id(userId), pid = id(paperId);
-        papers.detail(userId, paperId);
+        papers.forRecord(uid, pid);
         if (body.favorite() == null) throw error(400, 40001, "收藏状态不能为空");
         List<String> tags = body.tags() == null ? List.of() : body.tags();
         if (tags.size() > 10) throw error(400, 40001, "标签最多10个");

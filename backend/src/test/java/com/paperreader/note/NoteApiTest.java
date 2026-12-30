@@ -42,7 +42,7 @@ class NoteApiTest {
         when(users.findById(1L)).thenReturn(new User(1L,"student","unused-hash","学生",LocalDateTime.now()));
     }
     Note note(){var n=new Note();n.id=3L;n.userId=1L;n.paperId=2L;n.type="GENERAL";n.content="我的笔记";n.createdAt=LocalDateTime.now();n.updatedAt=n.createdAt;return n;}
-    void allowPaper(){var now=LocalDateTime.now();when(papers.findAccessible(2L,1L)).thenReturn(new Paper(2L,9L,"论文",null,null,null,"a.pdf","key",5,10,"READY",null,"READY",null,1,now,now));}
+    void allowPaper(){var now=LocalDateTime.now();when(papers.lockAccessible(2L,1L)).thenReturn(new Paper(2L,9L,"论文",null,null,null,"a.pdf","key",5,10,"READY",null,"READY",null,1,now,now));}
     @Test void createDefaultsTypeAndUsesAuthenticatedOwner() throws Exception {
         allowPaper();when(notes.insert(any())).thenAnswer(i->{Note n=i.getArgument(0);n.id=3L;return 1;});
         mvc.perform(post("/api/v1/papers/2/notes").header("Authorization",authorization).contentType("application/json").content("{\"content\":\"我的笔记\"}"))

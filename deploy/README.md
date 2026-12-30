@@ -50,7 +50,7 @@ $env:PAPER_STORAGE_DIR = Join-Path $PWD 'storage/papers'
 mvn -f backend/pom.xml spring-boot:run
 ```
 
-3. 默认 JDBC 地址为 `jdbc:mysql://localhost:3306/paper_reader?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`，改端口或库名时设置 DB_URL。首次启动由 Spring Boot 自动执行 Flyway，禁止再手工导入 V1–V3。用下列语句核对 3 行成功记录和 13 张业务表。再次启动应显示 up to date。MySQL DDL 可能部分提交，失败时先查实际表结构和错误日志，再决定如何修复。已共享的脚本保持不动，修改另开下一版本。
+3. 默认 JDBC 地址为 `jdbc:mysql://localhost:3306/paper_reader?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`，改端口或库名时设置 DB_URL。首次启动由 Spring Boot 自动执行 Flyway，禁止再手工导入 V1–V4。用下列语句核对 4 行成功记录和 16 张业务表。再次启动应显示 up to date。MySQL DDL 可能部分提交，失败时先查实际表结构和错误日志，再决定如何修复。已共享的脚本保持不动，修改另开下一版本。
 
 ```sql
 USE paper_reader;
@@ -61,7 +61,7 @@ WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history';
 
 ## 后端对接
 
-[数据字典与 ER 图](../docs/04_数据库构建文档.md) 第 3、4 节对应 [迁移目录](../backend/src/main/resources/db/migration)。三份脚本按外键依赖执行，合计 106 列。使用 InnoDB、utf8mb4、UTC DATETIME(3)，主键 BIGINT，调用 API 时传字符串 ID。除文档规定的默认值外，时间戳由服务写入。
+[数据字典与 ER 图](../docs/04_数据库构建文档.md) 第 3、4 节对应 [迁移目录](../backend/src/main/resources/db/migration)。前三份迁移建立 13 张核心表，第四份迁移增加阅读进度、待解问题和论文偏好。使用 InnoDB、utf8mb4、UTC DATETIME(3)，主键 BIGINT，调用 API 时传字符串 ID。除文档规定的默认值外，时间戳由服务写入。
 
 | 版本 | 表 | 接入点 |
 |---|---|---|
@@ -71,7 +71,7 @@ WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history';
 
 - B 可直接走 `/api/v1` 注册、登录、上传、笔记、建组和发布。无预置账号。私人笔记按用户过滤，引用来源须为本人同论文的助手消息。复合外键校验评论和反馈有发布记录，成员身份、活跃发布、回复归属仍由服务校验。
 - 删除由 B 的 PaperLifecycleService 协调。历史发布（含撤回）、笔记或会话任一存在均应返回 409。外键 RESTRICT 防止级联误删。C 接入后需先阻止新任务并等待在途任务退出，按论文清向量，再复查关联、事务删除切片、页面和论文，提交后清 PDF。清向量失败保留 MySQL 原文，文件清理失败查 paperFileCleanupFailed 日志。
-- AI_ENABLED=true 时 IndexService 负责解析和向量处理。业务库迁移仍为 V1–V3；P1 未建表。原 verify.py 的 fixture 只验证存储约束，真实 RAG 另用本页新增脚本验证。
+- AI_ENABLED=true 时 IndexService 负责解析和向量处理。产品 V1 运行至 Flyway V4。verify.py 使用测试数据验证单会话约束、引用和导出隔离，真实 RAG 另用本页新增脚本验证。
 
 ## 复现联调
 
@@ -80,6 +80,8 @@ mvn -f backend/pom.xml clean package
 $env:MYSQL_BIN = 'C:\Program Files\MySQL\MySQL Server 8.4\bin'
 python deploy/verify.py
 ```
+
+默认先建 V3 测试库，注册账号后升至 V4。设置环境变量 `VERIFY_FRESH=1` 可改测空库直接安装。两种模式都验证个人记录、删除保护、单篇会话唯一性、导出隔离、服务重启和 16 张业务表及迁移历史的备份恢复。不要将此分支连接到已执行 V5 或 V6 的开发库。
 
 使用 Python 3.10+ 标准库驱动测试，业务逻辑运行在真实 Java 进程。无需先建库。脚本用临时目录、随机本机端口和随机密码启动单独的 mysqld，生成单页 PDF，注册导师、两名学生和组外账号，建立两组。[fixture.sql](fixture.sql) 仅供该测试补入评论、回复、反馈、页面、切片、消息及引用，不要在开发库手工执行。测试结束清除临时数据，诊断日志位于 backend/target/db-test.log。
 
@@ -94,6 +96,24 @@ mysql -u root -p --default-character-set=utf8mb4 reader_restore -e "source reade
 ```
 
 恢复到独立目录和库后，核对历史表、各表数据和 storage_key 指向的文件。配置独立 DB_URL 和文件目录再验证下载。Qdrant 需由 C 按原模型、维度和版本重建并核对点 ID，完成前禁用相关问答。备份含私有数据，禁止提交 Git。
+
+## V1 数据库复核与测试结果
+
+交付基线为 `archive/P0-P1`（b2d088c）。保留 Flyway V1–V4 的原始文件与单篇会话唯一约束。2026-12-30 在 MySQL 8.4.10、Java 25（编译目标 17）上分别从空库安装、从 V3 升级。两次均通过下列检查。服务重启后重新登录可读取原有数据，备份恢复后逐表比较 16 张业务表和 Flyway 历史的内容。
+
+| 业务表 | 核查重点 |
+|---|---|
+| users、papers | 账号唯一性、上传归属和删除前依赖检查 |
+| paper_pages、paper_chunks | 论文内页码唯一，按论文及索引版本区分片段。导出时引用的原文页和片段须属于同一篇论文 |
+| research_groups、group_members、group_papers | 成员与发布关系的联合主键、并发发布、撤回和重新发布 |
+| comments、reading_feedback | 通过组编号和论文编号关联发布记录，限制跨组回复并隔离反馈 |
+| conversations、messages、message_citations | 同一用户同一论文最多一个会话，请求和回复去重。仅导出同一会话内成功配对的问答及其引用 |
+| notes、learning_questions | 按用户和论文限制读取。省略问题页码保留原值，显式传 null 清空页码 |
+| reading_progress、paper_preferences | 每人每篇一条记录，校验页码及标签，撤回后禁止新增进度 |
+
+- 两种安装路径均从 MySQL 元数据核实 16 个主键、8 个非主键唯一约束、31 个限制删除的外键。问题列表的现有复合索引支持按用户、论文、状态过滤；不按状态过滤时可能需要额外排序，本轮未做大数据量压测。
+- 并发写入首条个人记录与删除论文时，实测出现过两种结果。写入先完成时，创建返回 201，删除返回 409。删除先完成时，创建返回 404，删除返回 200。测试接受这两种合法顺序。
+- 后端 118 项测试中 116 项通过，2 项模型测试跳过。联调使用合成数据，覆盖 MySQL 存储和导出逻辑。真实模型回答质量、向量重建和外部 PDF 备份恢复需另行验证。
 
 ## 2026-12-16 本机验收记录
 

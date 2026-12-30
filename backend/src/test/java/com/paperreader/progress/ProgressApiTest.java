@@ -38,7 +38,7 @@ class ProgressApiTest {
                 JwtClaimsSet.builder().issuer("paper-reader").subject("1").issuedAt(now).expiresAt(now.plusSeconds(600)).build())).getTokenValue();
         when(users.findById(1L)).thenReturn(new User(1L,"student","unused-hash","学生",LocalDateTime.now()));
     }
-    void allowPaper(){var now=LocalDateTime.now();when(papers.findAccessible(2L,1L)).thenReturn(new Paper(2L,9L,"论文",null,null,null,"a.pdf","key",5,10,"READY",null,"READY",null,1,now,now));}
+    void allowPaper(){var now=LocalDateTime.now();when(papers.lockAccessible(2L,1L)).thenReturn(new Paper(2L,9L,"论文",null,null,null,"a.pdf","key",5,10,"READY",null,"READY",null,1,now,now));}
     @Test void missingProgressReturnsDefaultUnread() throws Exception {
         mvc.perform(get("/api/v1/papers/2/progress").header("Authorization",authorization))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))

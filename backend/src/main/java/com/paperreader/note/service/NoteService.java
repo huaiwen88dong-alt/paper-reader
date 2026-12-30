@@ -9,6 +9,7 @@ import com.paperreader.common.page.PageResult;
 import com.paperreader.common.exception.BusinessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import java.util.Set;
 @Service
@@ -17,10 +18,11 @@ public class NoteService {
     private final AuthService auth;
     private final PaperService papers;
     public NoteService(NoteMapper notes,AuthService auth,PaperService papers) { this.notes=notes;this.auth=auth;this.papers=papers; }
+    @Transactional
     public NoteResponse create(String userId,String paperId,CreateNoteRequest body) {
         auth.currentUser(userId);
         long uid=id(userId), pid=id(paperId);
-        papers.detail(userId,paperId);
+        papers.forRecord(uid, pid);
         String type=body.type()==null?"GENERAL":body.type();
         validate(type,body.title(),body.content(),true);
         checkPage(pid,body.pageNo());

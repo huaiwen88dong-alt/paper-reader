@@ -6,6 +6,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Collectors;
+import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ExportService {
     private final LearningMapper mapper;
@@ -14,19 +16,40 @@ public class ExportService {
 
     public record ReadingExport(String filename, String markdown) {}
 
+    @Transactional(readOnly=true)
     public ReadingExport export(String userId, String paperId) {
         auth.currentUser(userId);
         long uid = id(userId), pid = id(paperId);
-        String title = mapper.paperTitle(pid);
-        if (title == null) throw error(404, 40401, "论文不存在");
         // 仅导出本人记录；没有任何记录时拒绝，避免枚举他人论文标题。
-        if (mapper.exportRecordCount(pid, uid) == 0) throw error(404, 40401, "该论文暂无个人记录可导出");
+        var pairs = mapper.exportPairs(pid, uid);
+        var notes = mapper.exportNotes(pid, uid);
+        var questions = mapper.exportQuestions(pid, uid);
+        if (pairs.isEmpty() && notes.isEmpty() && questions.isEmpty())
+            throw error(404, 40401, "该论文暂无个人记录可导出");
 
+        // 撤回后仍可导出本人历史，但不读取已无权访问的论文标题。
+        String title = mapper.paperTitle(pid, uid);
+        if (title == null) title = "论文 #" + pid;
         StringBuilder md = new StringBuilder();
         md.append("# ").append(title.replaceAll("\\r?\\n", " ")).append("\n\n");
         md.append("> 导出于 ").append(Instant.now()).append("\n\n");
 
-        List<Map<String,Object>> notes = mapper.exportNotes(pid, uid);
+        if (!pairs.isEmpty()) {
+            var citations = mapper.exportCitations(pid, uid).stream()
+                    .collect(Collectors.groupingBy(c -> ((Number)c.get("message_id")).longValue()));
+            md.append("## 历史问答\n\n");
+            for (Map<String,Object> p : pairs) {
+                md.append("### 问：").append((String) p.get("question")).append("\n\n");
+                md.append((String) p.get("answer")).append("\n\n");
+                Number aid = (Number) p.get("aid");
+                for (Map<String,Object> c : citations.getOrDefault(aid.longValue(), List.of())) {
+                    md.append("> 引用 ").append(((Number) c.get("citation_no")).intValue())
+                      .append(" · 第 ").append(((Number) c.get("page_no")).intValue())
+                      .append(" 页：").append((String) c.get("excerpt")).append("\n\n");
+                }
+            }
+        }
+
         if (!notes.isEmpty()) {
             md.append("## 我的笔记\n\n");
             for (Map<String,Object> n : notes) {
@@ -39,22 +62,6 @@ public class ExportService {
             }
         }
 
-        List<Map<String,Object>> pairs = mapper.exportPairs(pid, uid);
-        if (!pairs.isEmpty()) {
-            md.append("## 历史问答\n\n");
-            for (Map<String,Object> p : pairs) {
-                md.append("### 问：").append((String) p.get("question")).append("\n\n");
-                md.append((String) p.get("answer")).append("\n\n");
-                Number aid = (Number) p.get("aid");
-                for (Map<String,Object> c : mapper.exportCitations(aid.longValue())) {
-                    md.append("> 引用 ").append(((Number) c.get("citation_no")).intValue())
-                      .append(" · 第 ").append(((Number) c.get("page_no")).intValue())
-                      .append(" 页：").append((String) c.get("excerpt")).append("\n\n");
-                }
-            }
-        }
-
-        List<Map<String,Object>> questions = mapper.exportQuestions(pid, uid);
         if (!questions.isEmpty()) {
             md.append("## 待解决问题\n\n");
             for (Map<String,Object> q : questions) {
